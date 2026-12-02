@@ -321,6 +321,8 @@ class KdbxBody extends KdbxNode {
         ? meta.historyMaxItems.get()
         : (double.maxFinite).toInt();
 
+    final historyMaxSize = meta.historyMaxSize.get();
+
     final usedCustomIcons = HashSet<KdbxUuid>();
     final unusedCustomIcons = HashSet<KdbxUuid>();
     final usedBinaries = <int>{};
@@ -338,6 +340,9 @@ class KdbxBody extends KdbxNode {
     rootGroup.getAllEntries().values.forEach((e) {
       if (e.history.length > historyMaxItems!) {
         e.history.removeRange(0, e.history.length - historyMaxItems);
+      }
+      if (historyMaxSize != null && historyMaxSize >= 0) {
+        _trimHistoryToSize(e, historyMaxSize);
       }
       trackEntryForCleanup(e);
       e.history.toList().forEach((he) {
@@ -361,6 +366,31 @@ class KdbxBody extends KdbxNode {
     unusedCustomIcons.forEach(meta.removeCustomIcon);
 
     ctx.removeUnusedBinaries(usedBinaries);
+  }
+
+  /// Removes the oldest history items of [entry] until the total size of its
+  /// history is at most [maxSize] bytes (as KeePass `PwEntry.MaintainBackups`).
+  /// The most recent history item is never removed by this rule, even if it is
+  /// larger than [maxSize] on its own: it is removed by a later cleanup once a
+  /// newer history item exists.
+  void _trimHistoryToSize(KdbxEntry entry, int maxSize) {
+    final history = entry.history;
+    if (history.length < 2) {
+      return;
+    }
+    var total = 0;
+    for (final item in history) {
+      total += item.approximateSizeInBytes;
+    }
+    var remove = 0;
+    // Never consider the last (most recent) item for removal.
+    while (total > maxSize && remove < history.length - 1) {
+      total -= history[remove].approximateSizeInBytes;
+      remove++;
+    }
+    if (remove > 0) {
+      history.removeRange(0, remove);
+    }
   }
 
   xml.XmlDocument generateXml(ProtectedSaltGenerator saltGenerator) {
