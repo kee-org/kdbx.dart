@@ -234,39 +234,52 @@ class KdbxEntry extends KdbxObject {
     customData['KeeVault.AndroidPackageNames'] = json.encode(names);
   }
 
+  static const _browserSettingsName = 'KPRPC JSON';
+  static const _browserSettingsKey =
+      KdbxKey._(_browserSettingsName, 'kprpc json');
+
+  // The getter caches the parsed value. The cache is cleared when either
+  // stored `KPRPC JSON` value changes. Changes to other values must not clear
+  // it: callers may edit the cached object, change other fields and only then
+  // use the setter to store their edits.
   BrowserEntrySettings? _browserSettings;
   BrowserEntrySettings get browserSettings {
     return _browserSettings ??= _readBrowserSettings();
   }
 
-  /// Reads the entry's configuration from `KPRPC JSON` (v2 custom data, or the
-  /// v1 string). A value that is not valid JSON, or has the wrong types, is
-  /// read as the default configuration. Nothing is written here, so the stored
-  /// value stays as it is until the setter is used.
+  /// Reads the entry's configuration from `KPRPC JSON` in the same order as
+  /// KeePassRPC's `GetKPRPCConfigNormalised`: the v2 custom data if it can be
+  /// read, otherwise the v1 string (converted to v2), otherwise the default
+  /// configuration. A value that is not valid JSON, or has the wrong types,
+  /// cannot be read. Nothing is written here, so the stored values stay as
+  /// they are until the setter is used.
   BrowserEntrySettings _readBrowserSettings() {
     final minimumMatchAccuracy =
         file!.body.meta.browserSettings.defaultMatchAccuracy;
     final cdJson = getCustomData('KPRPC JSON');
-    final stringJson = cdJson == null
-        ? stringEntries
-            .firstWhereOrNull((s) => s.key.key == 'KPRPC JSON')
-            ?.value
-            ?.getText()
-        : null;
-    try {
-      if (cdJson != null) {
+    if (cdJson != null) {
+      try {
         return BrowserEntrySettings.fromJson(cdJson,
             minimumMatchAccuracy: minimumMatchAccuracy);
+      } on Object {
+        // The message is not logged: it would contain part of the stored value.
+        _logger.warning(
+            'KPRPC JSON custom data on an entry is not valid. The KPRPC JSON string is used if it can be read, otherwise the default configuration.');
       }
-      if (stringJson != null) {
+    }
+    final stringJson = stringEntries
+        .firstWhereOrNull((s) => s.key.key == 'KPRPC JSON')
+        ?.value
+        ?.getText();
+    if (stringJson != null) {
+      try {
         return BrowserEntrySettingsV1.fromJson(stringJson,
                 minimumMatchAccuracy: minimumMatchAccuracy)
             .convertToV2(GuidService());
+      } on Object {
+        _logger.warning(
+            'KPRPC JSON string on an entry is not valid and the default configuration is used.');
       }
-    } on Object {
-      // The message is not logged: it would contain part of the stored value.
-      _logger.warning(
-          'KPRPC JSON on an entry is not valid and the default configuration is used.');
     }
     return BrowserEntrySettings(
       matcherConfigs: [
@@ -406,6 +419,73 @@ class KdbxEntry extends KdbxObject {
     return el;
   }
 
+  /// Fixed number of bytes added to the size of every entry (see
+  /// [approximateSizeInBytes]). Same value as KeePass 2.59.
+  static const sizeOverheadBytes = 276;
+
+  /// Approximate in-memory size of this entry in bytes, used to enforce the
+  /// maximum history size (see [KdbxMeta.historyMaxSize]). Implements KeePass
+  /// 2.59 `PwEntry.GetSize()`, which assumes 64-bit references and 2 bytes per
+  /// UTF-16 code unit. It counts strings, attachments, auto-type, history,
+  /// the override URL, tags and custom data. Does not modify any values.
+  int get approximateSizeInBytes {
+    var bytes = sizeOverheadBytes;
+    var chars = 0;
+
+    bytes += _strings.length * 40;
+    for (final entry in _strings.entries) {
+      chars += entry.key.key.length + (entry.value?.getText().length ?? 0);
+    }
+
+    bytes += _binaries.length * 65;
+    for (final entry in _binaries.entries) {
+      chars += entry.key.key.length;
+      bytes += entry.value.value.length;
+    }
+
+    // Auto-type is not modelled by this class. It is kept in the XML node.
+    final autoType = node.findElements('AutoType').firstOrNull;
+    if (autoType != null) {
+      chars += _childTextLength(autoType, 'DefaultSequence');
+      final associations = autoType.findElements('Association');
+      for (final association in associations) {
+        bytes += 24;
+        chars += _childTextLength(association, 'Window') +
+            _childTextLength(association, 'KeystrokeSequence');
+      }
+    }
+
+    bytes += history.length * 8;
+    for (final historyEntry in history) {
+      bytes += historyEntry.approximateSizeInBytes;
+    }
+
+    chars += overrideURL.get()?.length ?? 0;
+
+    // Parsed as KeePass 2.59 does, which differs from [tags]: only `,` and `;`
+    // separate tags, each is trimmed and empty ones are ignored.
+    final rawTags =
+        node.findElements(KdbxXml.NODE_TAGS).firstOrNull?.innerText ?? '';
+    final entryTags = rawTags
+        .split(RegExp('[,;]'))
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty);
+    for (final tag in entryTags) {
+      bytes += 8;
+      chars += tag.length;
+    }
+
+    for (final item in customData.entries) {
+      bytes += 16;
+      chars += item.key.length + item.value.length;
+    }
+
+    return bytes + chars * 2;
+  }
+
+  static int _childTextLength(XmlElement parent, String name) =>
+      parent.findElements(name).firstOrNull?.innerText.length ?? 0;
+
   final Map<KdbxKey, StringValue?> _strings = {};
 
   final Map<KdbxKey, KdbxBinary> _binaries = {};
@@ -433,6 +513,7 @@ class KdbxEntry extends KdbxObject {
       } else {
         _strings[key] = value;
       }
+      _onStringChanged(key);
     });
   }
 
@@ -440,6 +521,22 @@ class KdbxEntry extends KdbxObject {
     final value = _strings[oldKey];
     removeString(oldKey);
     _strings[newKey] = value;
+    _onStringChanged(newKey);
+  }
+
+  void _onStringChanged(KdbxKey key) {
+    if (key == _browserSettingsKey) {
+      _browserSettings = null;
+    }
+  }
+
+  @override
+  void setCustomData(String key, String? value) {
+    final changed = getCustomData(key) != value;
+    super.setCustomData(key, value);
+    if (changed && key == _browserSettingsName) {
+      _browserSettings = null;
+    }
   }
 
   void removeString(KdbxKey key) => setString(key, null);

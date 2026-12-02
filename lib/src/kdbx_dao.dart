@@ -32,8 +32,14 @@ extension KdbxDao on KdbxFile {
     });
   }
 
+  /// Whether deleted items are moved to the recycle bin. Only an explicit
+  /// `false` setting disables it (as in KeePass).
+  bool get isRecycleBinEnabled => body.meta.recycleBinEnabled.get() != false;
+
+  /// Deletes [group]. It is moved to the recycle bin unless [permenant] is true
+  /// or the recycle bin is disabled in the database settings.
   void deleteGroup(KdbxGroup group, [bool permenant = false]) {
-    if (permenant) {
+    if (permenant || !isRecycleBinEnabled) {
       group.groups.values.toList().forEach((value) {
         deleteGroup(value, true);
       });
@@ -46,8 +52,10 @@ extension KdbxDao on KdbxFile {
     }
   }
 
+  /// Deletes [entry]. It is moved to the recycle bin unless [permenant] is true
+  /// or the recycle bin is disabled in the database settings.
   void deleteEntry(KdbxEntry entry, [bool permenant = false]) {
-    if (permenant) {
+    if (permenant || !isRecycleBinEnabled) {
       delete(entry);
     } else {
       move(entry, getRecycleBinOrCreate());

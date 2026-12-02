@@ -105,28 +105,151 @@ void main() {
   });
 
   group('entry KPRPC JSON', () {
-    for (final corrupt in ['{not json', '[1,2]', '{"altUrls": 5}']) {
-      test('corrupt v2 $corrupt reads as the default and is not rewritten', () {
-        final file = newFile();
-        final entry = KdbxEntry.create(file, file.body.rootGroup);
-        file.body.rootGroup.addEntry(entry);
-        entry.setCustomData('KPRPC JSON', corrupt);
+    // Each test reads the entry from a saved file, so nothing is cached.
+    Future<KdbxEntry> savedEntry({String? v2, String? v1}) async {
+      final file = newFile();
+      final entry = KdbxEntry.create(file, file.body.rootGroup);
+      file.body.rootGroup.addEntry(entry);
+      if (v1 != null) {
+        entry.setString(KdbxKey('KPRPC JSON'), ProtectedValue.fromString(v1));
+      }
+      if (v2 != null) {
+        entry.setCustomData('KPRPC JSON', v2);
+      }
+      final reread = await saveAndReread(file);
+      return reread.body.rootGroup.entries.values.single;
+    }
+
+    final validV1 = jsonEncode({
+      'version': 1,
+      'hide': true,
+      'blockHostnameOnlyMatch': true,
+      'altURLs': ['https://alt.example'],
+    });
+
+    for (final corrupt in ['', '{not json', '[1,2]', '{"altUrls": 5}']) {
+      test(
+          'corrupt v2 ${jsonEncode(corrupt)} with no v1 reads as the default '
+          'and is not rewritten', () async {
+        final entry = await savedEntry(v2: corrupt);
 
         expect(_urlAccuracy(entry), MatchAccuracy.Domain);
         expect(entry.browserSettings.includeUrls, isEmpty);
         expect(entry.getCustomData('KPRPC JSON'), corrupt);
       });
+
+      test('corrupt v2 ${jsonEncode(corrupt)} falls back to the v1 string',
+          () async {
+        final entry = await savedEntry(v2: corrupt, v1: validV1);
+
+        final settings = entry.browserSettings;
+        expect(_urlAccuracy(entry), MatchAccuracy.Exact);
+        expect(settings.includeUrls, ['https://alt.example']);
+        expect(
+            settings.matcherConfigs
+                .any((m) => m.matcherType == EntryMatcherType.Hide),
+            isTrue);
+        expect(entry.getCustomData('KPRPC JSON'), corrupt);
+        expect(entry.getString(KdbxKey('KPRPC JSON'))?.getText(), validV1);
+      });
     }
 
-    test('a corrupt v1 string reads as the default and is not rewritten', () {
-      final file = newFile();
-      final entry = KdbxEntry.create(file, file.body.rootGroup);
-      file.body.rootGroup.addEntry(entry);
-      entry.setString(
-          KdbxKey('KPRPC JSON'), ProtectedValue.fromString('[oops'));
+    test('a valid v2 is used instead of the v1 string', () async {
+      final entry = await savedEntry(
+          v2: '{"version":2,"altUrls":["https://v2.example"],'
+              '"matcherConfigs":[{"matcherType":"Url"}]}',
+          v1: validV1);
+
+      expect(entry.browserSettings.includeUrls, ['https://v2.example']);
+      expect(_urlAccuracy(entry), isNot(MatchAccuracy.Exact));
+    });
+
+    test('corrupt v2 and corrupt v1 read as the default', () async {
+      final entry = await savedEntry(v2: '{not json', v1: '[oops');
+
+      expect(_urlAccuracy(entry), MatchAccuracy.Domain);
+      expect(entry.browserSettings.includeUrls, isEmpty);
+    });
+
+    test('a corrupt v1 string reads as the default and is not rewritten',
+        () async {
+      final entry = await savedEntry(v1: '[oops');
 
       expect(_urlAccuracy(entry), MatchAccuracy.Domain);
       expect(entry.getString(KdbxKey('KPRPC JSON'))?.getText(), '[oops');
+    });
+
+    group('direct changes are seen by the next read', () {
+      const v2 = '{"version":2,"altUrls":["https://v2.example"],'
+          '"matcherConfigs":[{"matcherType":"Url"}]}';
+      final key = KdbxKey('KPRPC JSON');
+
+      // The read before each change fills the cache.
+      KdbxEntry cachedEntry() {
+        final file = newFile();
+        final entry = KdbxEntry.create(file, file.body.rootGroup);
+        file.body.rootGroup.addEntry(entry);
+        expect(entry.browserSettings.includeUrls, isEmpty);
+        return entry;
+      }
+
+      test('setCustomData, including removal', () {
+        final entry = cachedEntry();
+        entry.setCustomData('KPRPC JSON', v2);
+        expect(entry.browserSettings.includeUrls, ['https://v2.example']);
+
+        entry.setCustomData('KPRPC JSON', null);
+        expect(entry.browserSettings.includeUrls, isEmpty);
+      });
+
+      test('setString and removeString', () {
+        final entry = cachedEntry();
+        entry.setString(key, ProtectedValue.fromString(validV1));
+        expect(entry.browserSettings.includeUrls, ['https://alt.example']);
+
+        entry.removeString(key);
+        expect(entry.browserSettings.includeUrls, isEmpty);
+      });
+
+      test('setString with a key in a different case', () {
+        final entry = cachedEntry();
+        entry.setString(key, ProtectedValue.fromString(validV1));
+        expect(entry.browserSettings.includeUrls, ['https://alt.example']);
+
+        entry.setString(
+            KdbxKey('kprpc json'),
+            ProtectedValue.fromString(
+                '{"version":1,"altURLs":["https://other.example"]}'));
+        expect(entry.browserSettings.includeUrls, ['https://other.example']);
+      });
+
+      test('renameKey to and from KPRPC JSON', () {
+        final entry = cachedEntry();
+        final other = KdbxKey('Other');
+        entry.setString(other, ProtectedValue.fromString(validV1));
+        expect(entry.browserSettings.includeUrls, isEmpty);
+
+        entry.renameKey(other, key);
+        expect(entry.browserSettings.includeUrls, ['https://alt.example']);
+
+        entry.renameKey(key, other);
+        expect(entry.browserSettings.includeUrls, isEmpty);
+      });
+    });
+
+    test('changes to other values keep edits that are not stored yet', () {
+      final file = newFile();
+      final entry = KdbxEntry.create(file, file.body.rootGroup);
+      file.body.rootGroup.addEntry(entry);
+      entry.browserSettings.includeUrls = ['https://edit.example'];
+
+      entry.setString(KdbxKeyCommon.USER_NAME, PlainValue('user'));
+      entry.setCustomData('Other', 'value');
+      entry.browserSettings = entry.browserSettings;
+
+      expect(entry.browserSettings.includeUrls, ['https://edit.example']);
+      expect(
+          entry.getCustomData('KPRPC JSON'), contains('https://edit.example'));
     });
 
     test('an entry with a pattern Dart cannot compile reads after a save',

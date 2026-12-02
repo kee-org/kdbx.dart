@@ -12,6 +12,7 @@ import 'package:kdbx/src/kdbx_header.dart';
 import 'package:kdbx/src/kdbx_object.dart';
 import 'package:kdbx/src/kdbx_xml.dart';
 import 'package:kdbx/src/kee_vault_model/enums.dart';
+import 'package:kdbx/src/kee_vault_model/extra_members.dart';
 import 'package:logging/logging.dart';
 import 'package:quiver/iterables.dart';
 import 'package:uuid/uuid.dart';
@@ -146,8 +147,12 @@ class KdbxMeta extends KdbxNode implements KdbxNodeContext {
 
   Base64Node get headerHash => Base64Node(this, 'HeaderHash');
 
+  /// Whether deleted items are moved to the recycle bin (`null` and `true`) or
+  /// deleted permanently (`false`). Changing it bumps [recycleBinChanged] so
+  /// that [merge] carries the change to other copies of the file.
   NullableBooleanNode get recycleBinEnabled =>
-      NullableBooleanNode(this, 'RecycleBinEnabled');
+      NullableBooleanNode(this, 'RecycleBinEnabled')
+        ..setOnModifyListener(() => recycleBinChanged.setToNow());
 
   UuidNode get recycleBinUUID => UuidNode(this, 'RecycleBinUUID')
     ..setOnModifyListener(() => recycleBinChanged.setToNow());
@@ -163,10 +168,15 @@ class KdbxMeta extends KdbxNode implements KdbxNodeContext {
   DateTimeUtcNode get entryTemplatesGroupChanged =>
       DateTimeUtcNode(this, 'EntryTemplatesGroupChanged');
 
-  IntNode get historyMaxItems => IntNode(this, 'HistoryMaxItems');
+  /// Maximum number of history items kept per entry (`null` or `<= 0` means
+  /// unlimited). Changing it bumps [settingsChanged].
+  IntNode get historyMaxItems => IntNode(this, 'HistoryMaxItems')
+    ..setOnModifyListener(() => settingsChanged.setToNow());
 
-  /// max size of history in bytes.
-  IntNode get historyMaxSize => IntNode(this, 'HistoryMaxSize');
+  /// Maximum size of the history of each entry in bytes (`null` or negative
+  /// means unlimited). Changing it bumps [settingsChanged].
+  IntNode get historyMaxSize => IntNode(this, 'HistoryMaxSize')
+    ..setOnModifyListener(() => settingsChanged.setToNow());
 
   /// not sure what this node is supposed to do actually.
   IntNode get maintenanceHistoryDays => IntNode(this, 'MaintenanceHistoryDays');
@@ -398,13 +408,22 @@ class KdbxMeta extends KdbxNode implements KdbxNodeContext {
   }
 }
 
+const _keeVaultEmbeddedConfigKnownMembers = {
+  'version',
+  'randomId',
+  'addon',
+  'vault',
+};
+
 class KeeVaultEmbeddedConfig {
   KeeVaultEmbeddedConfig({
     this.version = 1,
     String? randomId,
     this.addon,
     this.vault,
-  }) : randomId = randomId ?? const Uuid().v4();
+    Map<String, dynamic>? extraMembers,
+  })  : randomId = randomId ?? const Uuid().v4(),
+        extraMembers = Map.unmodifiable(extraMembers ?? const {});
 
   factory KeeVaultEmbeddedConfig.fromMap(Map<String, dynamic>? map) {
     if (map == null) {
@@ -425,6 +444,7 @@ class KeeVaultEmbeddedConfig {
           : <String, dynamic>{
               'prefs': <String, dynamic>{},
             },
+      extraMembers: extraMembersOf(map, _keeVaultEmbeddedConfigKnownMembers),
     );
   }
 
@@ -437,27 +457,34 @@ class KeeVaultEmbeddedConfig {
   Map<String, dynamic>? addon; // { "prefs": {}, "version": -1 };
   Map<String, dynamic>? vault; // { prefs: {} },
 
+  /// Members of the stored JSON that this model does not know. They are kept,
+  /// carried through [copyWith] and written back by [toMap]. See
+  /// `extra_members.dart`.
+  final Map<String, dynamic> extraMembers;
+
   KeeVaultEmbeddedConfig copyWith({
     int? version,
     String? randomId,
     Map<String, dynamic>? addon,
     Map<String, dynamic>? vault,
+    Map<String, dynamic>? extraMembers,
   }) {
     return KeeVaultEmbeddedConfig(
       version: version ?? this.version,
       randomId: randomId ?? this.randomId,
       addon: addon ?? this.addon,
       vault: vault ?? this.vault,
+      extraMembers: extraMembers ?? this.extraMembers,
     );
   }
 
   Map<String, dynamic> toMap() {
-    return <String, dynamic>{
+    return withExtraMembers(<String, dynamic>{
       'version': version,
       'randomId': randomId,
       'addon': addon,
       'vault': vault,
-    };
+    }, extraMembers);
   }
 
   String toJson() => json.encode(toMap());
@@ -478,7 +505,8 @@ class KeeVaultEmbeddedConfig {
         o.version == version &&
         o.randomId == randomId &&
         unOrdDeepEq(o.addon, addon) &&
-        unOrdDeepEq(o.vault, vault);
+        unOrdDeepEq(o.vault, vault) &&
+        extraMembersEqual(o.extraMembers, extraMembers);
   }
 
   @override
@@ -486,9 +514,20 @@ class KeeVaultEmbeddedConfig {
     return version.hashCode ^
         randomId.hashCode ^
         const MapEquality().hash(addon) ^
-        const MapEquality().hash(vault);
+        const MapEquality().hash(vault) ^
+        extraMembersHash(extraMembers);
   }
 }
+
+const _browserDbSettingsKnownMembers = {
+  'version',
+  'rootUUID',
+  'defaultMatchAccuracy',
+  'defaultPlaceholderHandling',
+  'displayPriorityField',
+  'displayGlobalPlaceholderOption',
+  'matchedURLAccuracyOverrides',
+};
 
 class BrowserDbSettings {
   BrowserDbSettings({
@@ -499,8 +538,10 @@ class BrowserDbSettings {
     this.displayPriorityField = false,
     this.displayGlobalPlaceholderOption = false,
     Map<String, String>? matchedURLAccuracyOverrides,
-  }) : matchedURLAccuracyOverrides =
-            matchedURLAccuracyOverrides ?? <String, String>{};
+    Map<String, dynamic>? extraMembers,
+  })  : matchedURLAccuracyOverrides =
+            matchedURLAccuracyOverrides ?? <String, String>{},
+        extraMembers = Map.unmodifiable(extraMembers ?? const {});
 
   factory BrowserDbSettings.fromMap(Map<String, dynamic>? map) {
     if (map == null) {
@@ -514,14 +555,15 @@ class BrowserDbSettings {
                 (val) => val.name == map['defaultMatchAccuracy']) ??
             MatchAccuracy.Domain,
         defaultPlaceholderHandling:
-            map['defaultPlaceholderHandling'] as String? ?? 'Default',
+            map['defaultPlaceholderHandling'] as String? ?? 'Disabled',
         displayPriorityField: map['displayPriorityField'] as bool? ?? false,
         displayGlobalPlaceholderOption:
             map['displayGlobalPlaceholderOption'] as bool? ?? false,
         matchedURLAccuracyOverrides:
             (map['matchedURLAccuracyOverrides'] as Map<String, dynamic>?)
                     ?.cast<String, String>() ??
-                <String, String>{});
+                <String, String>{},
+        extraMembers: extraMembersOf(map, _browserDbSettingsKnownMembers));
   }
 
   factory BrowserDbSettings.fromJson(String source) =>
@@ -536,6 +578,12 @@ class BrowserDbSettings {
   bool displayGlobalPlaceholderOption;
   Map<String, String> matchedURLAccuracyOverrides;
 
+  /// Members of the stored JSON that this model does not know (for example
+  /// written by KeePassRPC or a newer client). They are kept, carried through
+  /// [copyWith] and written back by [toMap]; the modelled members take
+  /// precedence. See `extra_members.dart`.
+  final Map<String, dynamic> extraMembers;
+
   BrowserDbSettings copyWith({
     int? version,
     String? rootUUID,
@@ -544,6 +592,7 @@ class BrowserDbSettings {
     bool? displayPriorityField,
     bool? displayGlobalPlaceholderOption,
     Map<String, String>? matchedURLAccuracyOverrides,
+    Map<String, dynamic>? extraMembers,
   }) {
     return BrowserDbSettings(
       version: version ?? this.version,
@@ -556,11 +605,12 @@ class BrowserDbSettings {
           displayGlobalPlaceholderOption ?? this.displayGlobalPlaceholderOption,
       matchedURLAccuracyOverrides:
           matchedURLAccuracyOverrides ?? this.matchedURLAccuracyOverrides,
+      extraMembers: extraMembers ?? this.extraMembers,
     );
   }
 
   Map<String, dynamic> toMap() {
-    return <String, dynamic>{
+    return withExtraMembers(<String, dynamic>{
       'version': version,
       'rootUUID': rootUUID,
       'defaultMatchAccuracy': defaultMatchAccuracy.name,
@@ -568,7 +618,7 @@ class BrowserDbSettings {
       'displayPriorityField': displayPriorityField,
       'displayGlobalPlaceholderOption': displayGlobalPlaceholderOption,
       'matchedURLAccuracyOverrides': matchedURLAccuracyOverrides,
-    };
+    }, extraMembers);
   }
 
   String toJson() => json.encode(toMap());
@@ -593,7 +643,9 @@ class BrowserDbSettings {
         o.defaultPlaceholderHandling == defaultPlaceholderHandling &&
         o.displayPriorityField == displayPriorityField &&
         o.displayGlobalPlaceholderOption == displayGlobalPlaceholderOption &&
-        unOrdDeepEq(o.matchedURLAccuracyOverrides, matchedURLAccuracyOverrides);
+        unOrdDeepEq(
+            o.matchedURLAccuracyOverrides, matchedURLAccuracyOverrides) &&
+        extraMembersEqual(o.extraMembers, extraMembers);
   }
 
   @override
@@ -604,7 +656,8 @@ class BrowserDbSettings {
         defaultPlaceholderHandling.hashCode ^
         displayPriorityField.hashCode ^
         displayGlobalPlaceholderOption.hashCode ^
-        const MapEquality().hash(matchedURLAccuracyOverrides);
+        const MapEquality().hash(matchedURLAccuracyOverrides) ^
+        extraMembersHash(extraMembers);
   }
 }
 
