@@ -1,5 +1,11 @@
 ## preparing 1.0.0
 
+- Argon2id KDBX files can now be opened and saved. `KeyEncrypterKdf.encrypt`
+  used to throw `KdbxUnsupportedException` for Argon2id. This needs an
+  argon2_ffi native library with the Argon2id fix (kee-org/argon2_ffi
+  d829415). The Linux test library `libargon2_ffi_plugin.so` was rebuilt from
+  that commit, and CI builds the macOS and Windows libraries from it. The
+  committed `.dll` and `.dylib` files are unchanged.
 - `BrowserDbSettings` (`KeePassRPC.Config`) and `KeeVaultEmbeddedConfig`
   (`KeeVault.Config`) keep JSON members they do not model in the new
   `extraMembers` map (also in `copyWith`, `==` and `toMap`, where modelled

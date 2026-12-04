@@ -107,14 +107,10 @@ class KeyEncrypterKdf {
         return await encryptArgon2(key, kdfType, kdfParameters);
       case KdfType.Argon2id:
         _logger.fine('KDF = argon2id');
-        // return await encryptArgon2(key, kdfType, kdfParameters);
-        throw KdbxUnsupportedException(
-            'Argon2id KDF not supported. Please ensure the Key Derivation Function in your KDBX is either Argon2 or Argon2d.');
+        return await encryptArgon2(key, kdfType, kdfParameters);
       case KdfType.Aes:
         _logger.fine('KDF = aes');
         return await encryptAes(key, kdfParameters);
-      default:
-        throw KdbxUnsupportedException('unsupported KDF Type $kdfType.');
     }
   }
 
