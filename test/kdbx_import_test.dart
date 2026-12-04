@@ -86,8 +86,6 @@ void main() {
         expect(file.body.rootGroup.getAllEntries(), hasLength(4));
         expect(file.body.rootGroup.getAllGroups(), hasLength(4));
       }),
-      skip:
-          'Underlying argon ffi library does not produce correct results for 2id hashes (at least in Linux and Android)',
     );
     test(
       'Imports entries with history correctly',
