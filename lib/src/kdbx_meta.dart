@@ -246,6 +246,13 @@ class KdbxMeta extends KdbxNode implements KdbxNodeContext {
   }
 
   @override
+  Set<String> get xmlChildrenBuiltOnSave => const {
+        KdbxXml.NODE_CUSTOM_DATA,
+        KdbxXml.NODE_BINARIES,
+        KdbxXml.NODE_CUSTOM_ICONS,
+      };
+
+  @override
   xml.XmlElement toXml() {
     final ret = super.toXml()..replaceSingle(customData.toXml());
     XmlUtils.removeChildrenByName(ret, KdbxXml.NODE_BINARIES);

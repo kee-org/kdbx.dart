@@ -114,12 +114,30 @@ abstract class KdbxNode with Changeable<KdbxNode> {
 //  @protected
 //  String text(String nodeName) => _opt(nodeName)?.text;
 
+  /// The names of the child elements of [node] that [toXml] does not copy because the subclass builds them afresh from
+  /// its own state (for a group, its subgroups and entries). Copying them only to remove them would copy each element
+  /// once for every level of nesting above it, which made saving a large vault slow.
+  @protected
+  Set<String> get xmlChildrenBuiltOnSave => const {};
+
   /// must only be called to save this object.
   /// will mark this object as not dirty.
   @mustCallSuper
   XmlElement toXml() {
     clean();
-    return node.copy();
+    final rebuilt = xmlChildrenBuiltOnSave;
+    if (rebuilt.isEmpty) {
+      return node.copy();
+    }
+    return XmlElement(
+      node.name.copy(),
+      node.attributes.map((attribute) => attribute.copy()),
+      node.children
+          .where((child) =>
+              child is! XmlElement || !rebuilt.contains(child.name.local))
+          .map((child) => child.copy()),
+      node.isSelfClosing,
+    );
   }
 }
 
@@ -289,6 +307,9 @@ abstract class KdbxObject extends KdbxNode {
 
   bool wasMovedAfter(KdbxObject other) =>
       times.locationChanged.get()!.isAfter(other.times.locationChanged.get()!);
+
+  @override
+  Set<String> get xmlChildrenBuiltOnSave => const {'Times'};
 
   @override
   XmlElement toXml() {

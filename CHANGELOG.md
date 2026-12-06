@@ -1,5 +1,57 @@
 ## preparing 1.0.0
 
+- Faster saving and opening of large files, with the same XML written and the
+  same tree read as before (`test/xml_output_test.dart` compares the XML of
+  every fixture with golden copies; `test/xml_parser_test.dart` compares the
+  parser with package:xml's):
+  - Saving no longer copies every element once for each group it is nested
+    in: `KdbxNode.toXml` skips the children that a subclass rebuilds
+    (`xmlChildrenBuiltOnSave`), and `generateXml` builds the document without
+    an `XmlBuilder`, which copied the whole tree again.
+  - The XML text is written by `writeXml`, which escapes only the values that
+    need it and leaves those to package:xml, and read by `parseXmlDocument`,
+    which builds package:xml's tree without its general (petitparser) parser
+    and leaves anything unusual, errors included, to `XmlDocument.parse`.
+  - Reading protected values and entries walks the children directly instead
+    of with `findAllElements`, `findElements` and `text`, which are slow on the
+    web. Entries that are not laid out as usual are read as before.
+  - In a browser, saving and opening compress and decompress with the
+    browser's own `CompressionStream` and `DecompressionStream`
+    (`gzipEncodeAsync`, `gzipDecodeAsync`) instead of package:archive's pure
+    Dart gzip. Browsers without them, and gzip data that the browser rejects
+    but package:archive reads (data after the end of the stream), use
+    package:archive as before. `KdbxBody.writeV4` now returns a `Future`.
+  - Changing many objects no longer takes time in proportion to the square of
+    their number: `dirtyObjectsChanged` listeners are told once for all the
+    changes made in the same microtask (and nothing is copied when there are
+    none), where every change used to copy the whole set of dirty objects.
+- Reading and saving can work in slices so that an app stays responsive:
+  `KdbxFormat.read` and `save` take a `KdbxProgress` (or use
+  `KdbxFormat.defaultProgress`), which reports the fraction done and pauses
+  for the event loop about every `slice` (10 ms by default). Building each
+  entry's XML, protecting values, writing the XML, decoding the UTF-8,
+  parsing, decrypting protected values and reading the entries all pause
+  between pieces. Without a progress the work runs in one piece as before.
+  The XML and the model are the same either way (`test/sliced_work_test.dart`).
+  A save writes the groups as they are once every entry's XML has been
+  built, so the document is always a consistent state of the vault: an entry
+  added during a pause is saved, one removed is not, and one changed after
+  its XML was built is saved as it was and stays dirty.
+- `KdbxFile.mergeInSlices` and `importInSlices` are `merge` and `import` in
+  slices, one entry at a time, with the same result
+  (`test/sliced_work_test.dart`). Each entry is merged or imported in one
+  piece, so a change made to the file during a pause is merged as if it had
+  been made before or after that entry. `merge` no longer describes every
+  change in its log messages unless they are logged.
+- `KdbxFormat.bodyTransformer` (`KdbxBodyTransformer`) does the byte work of
+  KDBX 4 bodies: gzip, the cipher and the HMAC block stream. The default,
+  `DartKdbxBodyTransformer`, is the Dart code as before; an app can replace
+  it to do the work elsewhere (a Web Worker, another isolate). `Cipher` is
+  now exported. `KdbxBody.writeV3` and `writeV4` take an optional progress.
+- A save no longer marks as saved the objects changed while it is still busy
+  after writing the XML (key derivation for KDBX 3, compression). They stay
+  dirty, so the next save includes them.
+- Requires Dart 3.4 (extension types for the browser's gzip).
 - Argon2id KDBX files can now be opened and saved. `KeyEncrypterKdf.encrypt`
   used to throw `KdbxUnsupportedException` for Argon2id. This needs an
   argon2_ffi native library with the Argon2id fix (kee-org/argon2_ffi

@@ -8,8 +8,11 @@ export 'src/crypto/key_encrypter_kdf.dart'
     show KeyEncrypterKdf, KdfType, KdfField;
 export 'src/crypto/protected_value.dart'
     show ProtectedValue, StringValue, PlainValue;
+export 'src/internal/consts.dart' show Cipher;
 export 'src/internal/kdf_cache.dart' show KdfCache;
 export 'src/kdbx_binary.dart' show KdbxBinary;
+export 'src/kdbx_body_transformer.dart'
+    show KdbxBodyTransformer, KdbxBodyParams, DartKdbxBodyTransformer;
 export 'src/kdbx_consts.dart';
 export 'src/kdbx_custom_data.dart';
 export 'src/kdbx_dao.dart' show KdbxDao;
@@ -28,6 +31,8 @@ export 'src/kdbx_object.dart'
         Changeable,
         ChangeEvent,
         KdbxNodeContext;
+export 'src/kdbx_progress.dart'
+    show KdbxProgress, KdbxProgressStage, KdbxOperation, KdbxEntrySlices;
 export 'src/kdbx_var_dictionary.dart' show VarDictionary;
 export 'src/kee_vault_model/browser_entry_settings.dart'
     show BrowserEntrySettings;

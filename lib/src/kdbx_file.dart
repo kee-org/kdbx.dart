@@ -56,7 +56,31 @@ class KdbxFile {
   /// Marks all dirty objects as clean. Called by [KdbxFormat.save].
   void onSaved() {
     dirtyObjects.clear();
-    _dirtyObjectsChanged.add(const {});
+    _notifyDirtyObjectsChanged();
+  }
+
+  /// The objects changed while [KdbxFormat.save] is busy after it has written the XML (deriving the key, compressing,
+  /// encrypting). Their changes are not in what it saves, so they stay dirty. `null` when no save is in progress.
+  Set<KdbxObject>? _dirtiedDuringSave;
+
+  var _dirtyNotificationScheduled = false;
+
+  /// Tells [dirtyObjectsChanged] listeners once for all the changes made in the same microtask. A copy of
+  /// [dirtyObjects] for every single change took time in proportion to the square of the number of objects changed,
+  /// seconds when thousands of entries are imported.
+  void _notifyDirtyObjectsChanged() {
+    if (_dirtyNotificationScheduled || !_dirtyObjectsChanged.hasListener) {
+      return;
+    }
+    _dirtyNotificationScheduled = true;
+    scheduleMicrotask(() {
+      _dirtyNotificationScheduled = false;
+      if (!_dirtyObjectsChanged.isClosed) {
+        _dirtyObjectsChanged.add(dirtyObjects.isEmpty
+            ? const {}
+            : UnmodifiableSetView(Set.of(dirtyObjects)));
+      }
+    });
   }
 
   Iterable<KdbxObject> get _allObjects => body.rootGroup
@@ -67,7 +91,7 @@ class KdbxFile {
 
   void dirtyObject(KdbxObject kdbxObject) {
     dirtyObjects.add(kdbxObject);
-    _dirtyObjectsChanged.add(UnmodifiableSetView(Set.of(dirtyObjects)));
+    _dirtiedDuringSave?.add(kdbxObject);    _notifyDirtyObjectsChanged();
   }
 
   void changePassword(String password) {
@@ -190,6 +214,39 @@ class KdbxFile {
   /// Merges the given file into this file.
   /// Both files must have the same origin (ie. same root group UUID).
   MergeContext merge(KdbxFile other) {
+    _startMerge(other);
+    final ctx = body.merge(other.body);
+    // It's important that the merge operation above does not assume that the recycle
+    // bin UUID points to a valid group but once the entire merge is complete, we
+    // can safely clear the cache so that if it has been changed remotely, we reflect
+    // that in this file before the overall merge procedure is complete.
+    invalidateCachedValues();
+    return ctx;
+  }
+
+  /// [merge] in slices of work, one entry at a time, between which [progress] (or else the format's
+  /// [KdbxFormat.defaultProgress]) pauses so that an app stays responsive. The result is the same.
+  ///
+  /// This file can change while it pauses: each entry is merged in one piece, so a change is merged as if it had been
+  /// made before or after that entry's merge.
+  Future<MergeContext> mergeInSlices(KdbxFile other,
+      {KdbxProgress? progress}) async {
+    progress ??= kdbxFormat.defaultProgress?.call(KdbxOperation.merge) ??
+        KdbxProgress.none();
+    var success = false;
+    progress.start();
+    try {
+      _startMerge(other);
+      final ctx = await body.mergeInSlices(other.body, progress.stage(0, 1));
+      invalidateCachedValues();
+      success = true;
+      return ctx;
+    } finally {
+      progress.done(success: success);
+    }
+  }
+
+  void _startMerge(KdbxFile other) {
     if (header.version < other.header.version) {
       throw KdbxUnsupportedException(
           'Kdbx version of source is newer. Upgrade file version before attempting to merge.');
@@ -204,13 +261,6 @@ class KdbxFile {
       header.writeKdfParameters(other.header.readKdfParameters);
       _logger.finest('Changing MasterKey and KDF params.');
     }
-    final ctx = body.merge(other.body);
-    // It's important that the merge operation above does not assume that the recycle
-    // bin UUID points to a valid group but once the entire merge is complete, we
-    // can safely clear the cache so that if it has been changed remotely, we reflect
-    // that in this file before the overall merge procedure is complete.
-    invalidateCachedValues();
-    return ctx;
   }
 
   /// Imports the given file into this file, into a new group under the root.
@@ -221,6 +271,24 @@ class KdbxFile {
     return body.import(other.body, groupName: groupName);
   }
 
+  /// [import] in slices of work, one entry at a time, between which [progress] (or else the format's
+  /// [KdbxFormat.defaultProgress]) pauses so that an app stays responsive. The result is the same.
+  Future<KdbxGroup> importInSlices(KdbxFile other,
+      {String? groupName, KdbxProgress? progress}) async {
+    progress ??= kdbxFormat.defaultProgress?.call(KdbxOperation.import) ??
+        KdbxProgress.none();
+    var success = false;
+    progress.start();
+    try {
+      final group = await body.importInSlices(other.body, progress.stage(0, 1),
+          groupName: groupName);
+      success = true;
+      return group;
+    } finally {
+      progress.done(success: success);
+    }
+  }
+
   void invalidateCachedValues() {
     _recycleBin = null;
   }
@@ -228,6 +296,22 @@ class KdbxFile {
 
 extension KdbxInternal on KdbxFile {
   Lock get saveLock => _saveLock;
+
+  /// Called by [KdbxFormat.save] just before it writes the XML: what changes from then on is not in what it saves
+  void beginSave() {
+    _dirtiedDuringSave = {};
+  }
+
+  /// Called by [KdbxFormat.save] when it is done. If [saved], every object is clean except those changed since
+  /// [beginSave].
+  void endSave({required bool saved}) {
+    final dirtiedDuringSave = _dirtiedDuringSave;
+    _dirtiedDuringSave = null;
+    if (saved) {
+      dirtyObjects.retainAll(dirtiedDuringSave ?? const <KdbxObject>{});
+      _notifyDirtyObjectsChanged();
+    }
+  }
 }
 
 class CachedValue<T> {

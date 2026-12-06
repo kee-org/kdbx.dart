@@ -60,6 +60,36 @@ extension XmlElementKdbx on XmlElement {
   bool getAttributeBool(String name) =>
       getAttribute(name)?.toLowerCase() == 'true';
 
+  /// The same as `getAttribute(name)` (an attribute whose qualified name is [name]), without the general lookup that
+  /// is slow when it runs for every value in a large vault
+  String? attributeValue(String name) {
+    for (final attribute in attributes) {
+      if (attribute.name.qualified == name) {
+        return attribute.value;
+      }
+    }
+    return null;
+  }
+
+  /// The same as `innerText` (and the deprecated `text`): the text of every text and CDATA node below this one, joined.
+  /// The usual element holds a single text node, which is returned without walking the tree.
+  String get textContent {
+    final children = this.children;
+    if (children.isEmpty) {
+      return '';
+    }
+    if (children.length == 1) {
+      final child = children.first;
+      if (child is XmlText) {
+        return child.value;
+      }
+      if (child is XmlCDATA) {
+        return child.value;
+      }
+    }
+    return innerText;
+  }
+
   void addAttribute(String name, String value) =>
       attributes.add(XmlAttribute(XmlName(name), value));
 
@@ -327,6 +357,20 @@ class DateTimeUtcNode extends KdbxSubTextNode<DateTime?> {
 }
 
 class XmlUtils {
+  /// Every element below [node] whose qualified name is [name], in document order: the same as
+  /// `node.findAllElements(name)`, without its general iterators, which are slow for a large vault
+  static void forEachDescendantElement(
+      XmlNode node, String name, void Function(XmlElement element) action) {
+    for (final child in node.children) {
+      if (child is XmlElement) {
+        if (child.name.qualified == name) {
+          action(child);
+        }
+        forEachDescendantElement(child, name, action);
+      }
+    }
+  }
+
   static void removeChildrenByName(XmlNode node, String name) {
     node.children
         .removeWhere((node) => node is XmlElement && node.name.local == name);

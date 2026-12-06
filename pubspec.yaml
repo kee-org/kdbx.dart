@@ -1,11 +1,11 @@
 name: kdbx
 description: KeepassX format implementation in pure dart. (kdbx 3.x and 4.x support).
-version: 0.6.2
+version: 0.7.0
 homepage: https://github.com/kee-org/kdbx.dart
 publish_to: none
 
 environment:
-  sdk: '>=3.1.0 <4.0.0'
+  sdk: '>=3.4.0 <4.0.0'
 
 dependencies:
   logging: ^1.2.0

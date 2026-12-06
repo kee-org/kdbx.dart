@@ -181,6 +181,97 @@ class KdbxEntry extends KdbxObject {
       {this.isHistoryEntry = false})
       : history = [],
         super.read(ctx, parent, node) {
+    if (!_readFast(ctx, parent, node)) {
+      _readGeneral(ctx, parent, node);
+    }
+  }
+
+  /// Reads the strings, attachments and history of [node] in one pass over its children. Returns false, having read
+  /// nothing, if the entry is not laid out as usual (for example a string without exactly one key), in which case
+  /// [_readGeneral] reads it and reports any problem exactly as it always has.
+  bool _readFast(KdbxReadWriteContext ctx, KdbxGroup? parent, XmlElement node) {
+    final strings = <MapEntry<KdbxKey, StringValue?>>[];
+    final binaryElements = <XmlElement>[];
+    XmlElement? historyElement;
+    var historyCount = 0;
+    for (final child in node.children) {
+      if (child is! XmlElement) {
+        continue;
+      }
+      switch (child.name.qualified) {
+        case KdbxXml.NODE_STRING:
+          XmlElement? keyElement;
+          XmlElement? valueElement;
+          for (final part in child.children) {
+            if (part is! XmlElement) {
+              continue;
+            }
+            final partName = part.name.qualified;
+            if (partName == KdbxXml.NODE_KEY) {
+              if (keyElement != null) {
+                return false;
+              }
+              keyElement = part;
+            } else if (partName == KdbxXml.NODE_VALUE) {
+              if (valueElement != null) {
+                return false;
+              }
+              valueElement = part;
+            }
+          }
+          if (keyElement == null || valueElement == null) {
+            return false;
+          }
+          final key = KdbxKey(keyElement.textContent);
+          if (valueElement
+                  .attributeValue(KdbxXml.ATTR_PROTECTED)
+                  ?.toLowerCase() ==
+              'true') {
+            strings.add(
+                MapEntry(key, KdbxFile.protectedValueForNode(valueElement)));
+          } else {
+            strings.add(MapEntry(key, PlainValue(valueElement.textContent)));
+          }
+        case KdbxXml.NODE_BINARY:
+          binaryElements.add(child);
+        case KdbxXml.NODE_HISTORY:
+          historyElement = child;
+          historyCount++;
+      }
+    }
+    _strings.addEntries(strings);
+    // Attachments are rare, so they are read as they always have been
+    _binaries.addEntries(binaryElements.map((el) => _readBinary(ctx, el)));
+    // As with `findElements(History).singleOrNull`: more than one History element means no history
+    if (historyCount == 1) {
+      for (final child in historyElement!.children) {
+        if (child is XmlElement && child.name.qualified == 'Entry') {
+          history.add(KdbxEntry.read(ctx, parent, child, isHistoryEntry: true));
+        }
+      }
+    }
+    return true;
+  }
+
+  MapEntry<KdbxKey, KdbxBinary> _readBinary(
+      KdbxReadWriteContext ctx, XmlElement el) {
+    final key = KdbxKey(el.findElements(KdbxXml.NODE_KEY).single.text);
+    final valueNode = el.findElements(KdbxXml.NODE_VALUE).single;
+    final ref = valueNode.getAttribute(KdbxXml.ATTR_REF);
+    if (ref != null) {
+      final refId = int.parse(ref);
+      final binary = ctx.binaryById(refId);
+      if (binary == null) {
+        throw KdbxCorruptedFileException(
+            'Unable to find binary with id $refId');
+      }
+      return MapEntry(key, binary);
+    }
+    return MapEntry(key, KdbxBinary.readBinaryXml(valueNode, isInline: true));
+  }
+
+  void _readGeneral(
+      KdbxReadWriteContext ctx, KdbxGroup? parent, XmlElement node) {
     _strings.addEntries(node.findElements(KdbxXml.NODE_STRING).map((el) {
       final key = KdbxKey(el.findElements(KdbxXml.NODE_KEY).single.text);
       final valueNode = el.findElements(KdbxXml.NODE_VALUE).single;
@@ -191,22 +282,9 @@ class KdbxEntry extends KdbxObject {
         return MapEntry(key, PlainValue(valueNode.text));
       }
     }));
-    _binaries.addEntries(node.findElements(KdbxXml.NODE_BINARY).map((el) {
-      final key = KdbxKey(el.findElements(KdbxXml.NODE_KEY).single.text);
-      final valueNode = el.findElements(KdbxXml.NODE_VALUE).single;
-      final ref = valueNode.getAttribute(KdbxXml.ATTR_REF);
-      if (ref != null) {
-        final refId = int.parse(ref);
-        final binary = ctx.binaryById(refId);
-        if (binary == null) {
-          throw KdbxCorruptedFileException(
-              'Unable to find binary with id $refId');
-        }
-        return MapEntry(key, binary);
-      }
-
-      return MapEntry(key, KdbxBinary.readBinaryXml(valueNode, isInline: true));
-    }));
+    _binaries.addEntries(node
+        .findElements(KdbxXml.NODE_BINARY)
+        .map((el) => _readBinary(ctx, el)));
     history.addAll(node
             .findElements(KdbxXml.NODE_HISTORY)
             .singleOrNull
@@ -364,6 +442,15 @@ class KdbxEntry extends KdbxObject {
       isHistoryEntry: true,
     )..file = file);
   }
+
+  @override
+  Set<String> get xmlChildrenBuiltOnSave => const {
+        'Times',
+        KdbxXml.NODE_CUSTOM_DATA,
+        KdbxXml.NODE_STRING,
+        KdbxXml.NODE_HISTORY,
+        KdbxXml.NODE_BINARY,
+      };
 
   @override
   XmlElement toXml() {

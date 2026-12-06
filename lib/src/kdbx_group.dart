@@ -28,21 +28,51 @@ class KdbxGroup extends KdbxObject {
     expanded.set(true);
   }
 
-  KdbxGroup.read(KdbxReadWriteContext ctx, KdbxGroup? parent, XmlElement node)
+  /// Reads the group, its groups and its entries from [node]. With [unreadEntries], the entries of this group and of
+  /// every group in it are not read but added to that list, in document order, for the caller to read later
+  /// ([readEntries]), a few at a time.
+  KdbxGroup.read(KdbxReadWriteContext ctx, KdbxGroup? parent, XmlElement node,
+      {List<(KdbxGroup, XmlElement)>? unreadEntries})
       : super.read(ctx, parent, node) {
     node
         .findElements(KdbxXml.NODE_GROUP)
-        .map((el) => KdbxGroup.read(ctx, this, el))
+        .map((el) => KdbxGroup.read(ctx, this, el, unreadEntries: unreadEntries))
         .forEach(_groups.add);
-    node
-        .findElements('Entry')
-        .map((el) => KdbxEntry.read(ctx, this, el))
-        .forEach(_entries.add);
+    final entryNodes = node.findElements('Entry');
+    if (unreadEntries != null) {
+      unreadEntries.addAll(entryNodes.map((el) => (this, el)));
+    } else {
+      entryNodes.map((el) => KdbxEntry.read(ctx, this, el)).forEach(_entries.add);
+    }
+  }
+
+  /// Reads the entries that [KdbxGroup.read] left in `unreadEntries` into their groups, in slices of work between which
+  /// [stage] pauses. Each group gets its entries in document order, as when they are read with the group.
+  static Future<void> readEntries(KdbxReadWriteContext ctx,
+      List<(KdbxGroup, XmlElement)> unreadEntries, KdbxProgressStage stage) async {
+    for (var i = 0; i < unreadEntries.length; i++) {
+      final (group, node) = unreadEntries[i];
+      group._entries.add(KdbxEntry.read(ctx, group, node));
+      if (stage.due) {
+        await stage.pause(i + 1, unreadEntries.length);
+      }
+    }
   }
 
   @override
-  XmlElement toXml() {
-    final el = super.toXml()..replaceSingle(customData.toXml());
+  Set<String> get xmlChildrenBuiltOnSave =>
+      const {'Times', KdbxXml.NODE_CUSTOM_DATA, 'Group', 'Entry'};
+
+  @override
+  XmlElement toXml() => _completeXml(super.toXml(), const {});
+
+  /// As [toXml], but uses the XML of the entries in [builtEntries] (from [KdbxEntry.toXml]) rather than building it
+  XmlElement toXmlUsing(Map<KdbxEntry, XmlElement> builtEntries) =>
+      _completeXml(super.toXml(), builtEntries);
+
+  XmlElement _completeXml(
+      XmlElement el, Map<KdbxEntry, XmlElement> builtEntries) {
+    el.replaceSingle(customData.toXml());
 
     if (ctx.version < KdbxVersion.V4_1) {
       XmlUtils.removeChildrenByName(el, KdbxXml.NODE_TAGS);
@@ -51,8 +81,9 @@ class KdbxGroup extends KdbxObject {
 
     XmlUtils.removeChildrenByName(el, 'Group');
     XmlUtils.removeChildrenByName(el, 'Entry');
-    el.children.addAll(groups.values.map((g) => g.toXml()));
-    el.children.addAll(_entries.values.map((e) => e.toXml()));
+    el.children.addAll(groups.values.map((g) => g.toXmlUsing(builtEntries)));
+    el.children
+        .addAll(_entries.values.map((e) => builtEntries[e] ?? e.toXml()));
     return el;
   }
 
@@ -142,62 +173,102 @@ class KdbxGroup extends KdbxObject {
 
   @override
   void import(KdbxGroup other, Map<KdbxUuid, KdbxUuid> uuidMap) {
-    _importSubObjects<KdbxGroup>(
-      other._groups,
-      uuidMap,
-      importToHere: (other) =>
-          KdbxGroup.create(ctx: ctx, parent: this, name: other.name.get())
-            ..forceSetUuid(KdbxUuid.random())
-            ..let((x) => addGroup(x))
-            .._overwriteFrom(const OverwriteContextNoop(), other),
-    );
-    _importSubObjects<KdbxEntry>(
-      other._entries,
-      uuidMap,
-      importToHere: (other) => other.cloneInto(this, withNewUuid: true),
-    );
+    for (final otherGroup in other._groups.values) {
+      _importGroup(otherGroup, uuidMap).import(otherGroup, uuidMap);
+    }
+    for (final otherEntry in other._entries.values) {
+      _importEntry(otherEntry, uuidMap);
+    }
+  }
+
+  /// [import] in slices of work: [slices] pauses between entries
+  Future<void> importInSlices(KdbxGroup other, Map<KdbxUuid, KdbxUuid> uuidMap,
+      KdbxEntrySlices slices) async {
+    // Copies, so that a change to the other file while this pauses cannot break the iteration
+    for (final otherGroup in other._groups.values.toList()) {
+      await _importGroup(otherGroup, uuidMap)
+          .importInSlices(otherGroup, uuidMap, slices);
+    }
+    for (final otherEntry in other._entries.values.toList()) {
+      _importEntry(otherEntry, uuidMap);
+      if (slices.tick()) {
+        await slices.pause();
+      }
+    }
+  }
+
+  KdbxGroup _importGroup(KdbxGroup other, Map<KdbxUuid, KdbxUuid> uuidMap) {
+    final group =
+        KdbxGroup.create(ctx: ctx, parent: this, name: other.name.get())
+          ..forceSetUuid(KdbxUuid.random())
+          ..let((x) => addGroup(x))
+          .._overwriteFrom(const OverwriteContextNoop(), other);
+    uuidMap[other.uuid] = group.uuid;
+    return group;
+  }
+
+  void _importEntry(KdbxEntry other, Map<KdbxUuid, KdbxUuid> uuidMap) {
+    final entry = other.cloneInto(this, withNewUuid: true);
+    uuidMap[other.uuid] = entry.uuid;
+    entry.import(other, uuidMap);
   }
 
   @override
   void merge(MergeContext mergeContext, KdbxGroup other) {
+    _mergeOwnFields(mergeContext, other);
+    for (final otherGroup in other._groups.values) {
+      _mergeTarget<KdbxGroup>(mergeContext, _groups, otherGroup,
+              importToHere: (other) => _groupForMerge(mergeContext, other))
+          ?.merge(mergeContext, otherGroup);
+    }
+    for (final otherEntry in other._entries.values) {
+      _mergeTarget<KdbxEntry>(mergeContext, _entries, otherEntry,
+              importToHere: (other) => other.cloneInto(this))
+          ?.merge(mergeContext, otherEntry);
+    }
+    mergeContext.markAsMerged(this);
+  }
+
+  /// [merge] in slices of work: [slices] pauses between entries. The result is the same.
+  Future<void> mergeInSlices(MergeContext mergeContext, KdbxGroup other,
+      KdbxEntrySlices slices) async {
+    _mergeOwnFields(mergeContext, other);
+    // Copies, so that a change to the other file while this pauses cannot break the iteration
+    for (final otherGroup in other._groups.values.toList()) {
+      await _mergeTarget<KdbxGroup>(mergeContext, _groups, otherGroup,
+              importToHere: (other) => _groupForMerge(mergeContext, other))
+          ?.mergeInSlices(mergeContext, otherGroup, slices);
+    }
+    for (final otherEntry in other._entries.values.toList()) {
+      _mergeTarget<KdbxEntry>(mergeContext, _entries, otherEntry,
+              importToHere: (other) => other.cloneInto(this))
+          ?.merge(mergeContext, otherEntry);
+      if (slices.tick()) {
+        await slices.pause();
+      }
+    }
+    mergeContext.markAsMerged(this);
+  }
+
+  void _mergeOwnFields(MergeContext mergeContext, KdbxGroup other) {
     assertSameUuid(other, 'merge');
 
     if (other.wasModifiedAfter(this)) {
       _logger.finest('merge: other group was modified $uuid');
       _overwriteFrom(mergeContext, other);
     }
-    _mergeSubObjects<KdbxGroup>(
-      mergeContext,
-      _groups,
-      other._groups,
-      importToHere: (other) =>
-          KdbxGroup.create(ctx: ctx, parent: this, name: other.name.get())
-            ..forceSetUuid(other.uuid)
-            ..let((x) => addGroup(x))
-            .._overwriteFrom(mergeContext, other),
-    );
-    _mergeSubObjects<KdbxEntry>(
-      mergeContext,
-      _entries,
-      other._entries,
-      importToHere: (other) => other.cloneInto(this),
-    );
-    mergeContext.markAsMerged(this);
   }
 
-  void _importSubObjects<T extends KdbxObject>(
-      LinkedHashMap<String, T> otherObjects, Map<KdbxUuid, KdbxUuid> uuidMap,
-      {required T Function(T obj) importToHere}) {
-    for (final otherObj in otherObjects.values) {
-      final originalUuid = otherObj.uuid;
-      final newMeObject = importToHere(otherObj);
-      uuidMap[originalUuid] = newMeObject.uuid;
-      newMeObject.import(otherObj, uuidMap);
-    }
-  }
+  KdbxGroup _groupForMerge(MergeContext mergeContext, KdbxGroup other) =>
+      KdbxGroup.create(ctx: ctx, parent: this, name: other.name.get())
+        ..forceSetUuid(other.uuid)
+        ..let((x) => addGroup(x))
+        .._overwriteFrom(mergeContext, other);
 
-  void _mergeSubObjects<T extends KdbxObject>(MergeContext mergeContext,
-      LinkedHashMap<String, T> myObjects, LinkedHashMap<String, T> otherObjects,
+  /// The object of this file that [otherObj] (a child of the other file's version of this group) is to be merged
+  /// into, or null if there is none because it was deleted here
+  T? _mergeTarget<T extends KdbxObject>(MergeContext mergeContext,
+      LinkedHashMap<String, T> myObjects, T otherObj,
       {required T Function(T obj) importToHere}) {
     // possibilities:
     // 1. Not changed at all 👍
@@ -209,40 +280,35 @@ class KdbxGroup extends KdbxObject {
     // 7. Moved in this
     // 8. Created in other
     // 9. Created in this
-
-    for (final otherObj in otherObjects.values) {
-      final meObj = myObjects.findByUuid(otherObj.uuid);
-      if (meObj == null) {
-        // 3,6,7,8
-
-        final movedObj = mergeContext.objectIndex[otherObj.uuid];
-        if (movedObj == null) {
-          // 3,8
-          if (!mergeContext.deletedObjects.containsKey(otherObj.uuid)) {
-            // 8
-            final newMeObject = importToHere(otherObj);
-            mergeContext.trackChange(newMeObject, debug: 'created');
-            newMeObject.merge(mergeContext, otherObj);
-          }
-          // else 3
-        } else {
-          // 6,7
-          if (otherObj.wasMovedAfter(movedObj)) {
-            // 6
-            file!.move(movedObj, this);
-            mergeContext.trackChange(movedObj, debug: 'moved');
-          }
-          // else 7
-          movedObj.merge(mergeContext, otherObj);
-        }
-      } else {
-        // 1,4,5
-        meObj.merge(mergeContext, otherObj);
-      }
-    }
-
     // For 9, we don't need to do anything.
     // For 2, we handle it after merging all objects.
+
+    final meObj = myObjects.findByUuid(otherObj.uuid);
+    if (meObj != null) {
+      // 1,4,5
+      return meObj;
+    }
+    // 3,6,7,8
+    final movedObj = mergeContext.objectIndex[otherObj.uuid];
+    if (movedObj == null) {
+      // 3,8
+      if (mergeContext.deletedObjects.containsKey(otherObj.uuid)) {
+        // 3
+        return null;
+      }
+      // 8
+      final newMeObject = importToHere(otherObj);
+      mergeContext.trackChange(newMeObject, debug: 'created');
+      return newMeObject;
+    }
+    // 6,7
+    if (otherObj.wasMovedAfter(movedObj)) {
+      // 6
+      file!.move(movedObj, this);
+      mergeContext.trackChange(movedObj, debug: 'moved');
+    }
+    // else 7
+    return movedObj as T;
   }
 
   List<KdbxSubNode<dynamic>> get _overwriteNodes => [

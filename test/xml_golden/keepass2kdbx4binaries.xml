@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><KeePassFile><Meta>
+		<Generator>KeePass</Generator>
+		<SettingsChanged>snxI1g4AAAA=</SettingsChanged>
+		<DatabaseName/>
+		<DatabaseNameChanged>j3xI1g4AAAA=</DatabaseNameChanged>
+		<DatabaseDescription/>
+		<DatabaseDescriptionChanged>j3xI1g4AAAA=</DatabaseDescriptionChanged>
+		<DefaultUserName/>
+		<DefaultUserNameChanged>j3xI1g4AAAA=</DefaultUserNameChanged>
+		<MaintenanceHistoryDays>365</MaintenanceHistoryDays>
+		<Color/>
+		<MasterKeyChanged>j3xI1g4AAAA=</MasterKeyChanged>
+		<MasterKeyChangeRec>-1</MasterKeyChangeRec>
+		<MasterKeyChangeForce>-1</MasterKeyChangeForce>
+		<MemoryProtection>
+			<ProtectTitle>False</ProtectTitle>
+			<ProtectUserName>False</ProtectUserName>
+			<ProtectPassword>True</ProtectPassword>
+			<ProtectURL>False</ProtectURL>
+			<ProtectNotes>False</ProtectNotes>
+		</MemoryProtection>
+		<RecycleBinEnabled>True</RecycleBinEnabled>
+		<RecycleBinUUID>lC6uJqiaf0en87c7u1CBtQ==</RecycleBinUUID>
+		<RecycleBinChanged>j3xI1g4AAAA=</RecycleBinChanged>
+		<EntryTemplatesGroup>AAAAAAAAAAAAAAAAAAAAAA==</EntryTemplatesGroup>
+		<EntryTemplatesGroupChanged>j3xI1g4AAAA=</EntryTemplatesGroupChanged>
+		<HistoryMaxItems>10</HistoryMaxItems>
+		<HistoryMaxSize>6291456</HistoryMaxSize>
+		<LastSelectedGroup>AEzRJQ5kOUag7UFtco7utg==</LastSelectedGroup>
+		<LastTopVisibleGroup>AEzRJQ5kOUag7UFtco7utg==</LastTopVisibleGroup>
+		
+	<CustomData/><CustomIcons/></Meta><Root><Group>
+			<UUID>AEzRJQ5kOUag7UFtco7utg==</UUID>
+			<Name>keepass2kdbx4binaries</Name>
+			<Notes/>
+			<IconID>49</IconID>
+			
+			<IsExpanded>True</IsExpanded>
+			<DefaultAutoTypeSequence/>
+			<EnableAutoType>null</EnableAutoType>
+			<EnableSearching>null</EnableSearching>
+			<LastTopVisibleEntry>YQHB4r+dY0qs4ShrLTu5zg==</LastTopVisibleEntry>
+			
+			
+			
+		<Times>
+				<CreationTime>j3xI1g4AAAA=</CreationTime>
+				<LastModificationTime>j3xI1g4AAAA=</LastModificationTime>
+				<LastAccessTime>3HxI1g4AAAA=</LastAccessTime>
+				<ExpiryTime>gV5E1g4AAAA=</ExpiryTime>
+				<Expires>False</Expires>
+				<UsageCount>14</UsageCount>
+				<LocationChanged>j3xI1g4AAAA=</LocationChanged>
+			</Times><CustomData/><Group>
+				<UUID>hzYFJJMueUeTRCcnrYRsUA==</UUID>
+				<Name>General</Name>
+				<Notes/>
+				<IconID>48</IconID>
+				
+				<IsExpanded>True</IsExpanded>
+				<DefaultAutoTypeSequence/>
+				<EnableAutoType>null</EnableAutoType>
+				<EnableSearching>null</EnableSearching>
+				<LastTopVisibleEntry>AAAAAAAAAAAAAAAAAAAAAA==</LastTopVisibleEntry>
+			<Times>
+					<CreationTime>snxI1g4AAAA=</CreationTime>
+					<LastModificationTime>snxI1g4AAAA=</LastModificationTime>
+					<LastAccessTime>z3xI1g4AAAA=</LastAccessTime>
+					<ExpiryTime>gV5E1g4AAAA=</ExpiryTime>
+					<Expires>False</Expires>
+					<UsageCount>1</UsageCount>
+					<LocationChanged>snxI1g4AAAA=</LocationChanged>
+				</Times><CustomData/></Group><Entry>
+				<UUID>YQHB4r+dY0qs4ShrLTu5zg==</UUID>
+				<IconID>0</IconID>
+				<ForegroundColor/>
+				<BackgroundColor/>
+				<OverrideURL/>
+				<Tags/>
+				
+				
+				
+				
+				
+				
+				
+				<AutoType>
+					<Enabled>True</Enabled>
+					<DataTransferObfuscation>0</DataTransferObfuscation>
+					<Association>
+						<Window>Target Window</Window>
+						<KeystrokeSequence>{USERNAME}{TAB}{PASSWORD}{TAB}{ENTER}</KeystrokeSequence>
+					</Association>
+				</AutoType>
+				
+			<Times>
+					<CreationTime>snxI1g4AAAA=</CreationTime>
+					<LastModificationTime>Nn1I1g4AAAA=</LastModificationTime>
+					<LastAccessTime>Nn1I1g4AAAA=</LastAccessTime>
+					<ExpiryTime>gV5E1g4AAAA=</ExpiryTime>
+					<Expires>False</Expires>
+					<UsageCount>1</UsageCount>
+					<LocationChanged>snxI1g4AAAA=</LocationChanged>
+				</Times><CustomData/><String><Key>Notes</Key><Value>Notes
+</Value></String><String><Key>Password</Key><Value Protected="True">3InPEn2vLZY=</Value></String><String><Key>Title</Key><Value>Sample Entry</Value></String><String><Key>URL</Key><Value>https://keepass.info/</Value></String><String><Key>UserName</Key><Value>User Name</Value></String><Binary><Key>example2.txt</Key><Value Ref="0"/></Binary><History><Entry>
+						<UUID>YQHB4r+dY0qs4ShrLTu5zg==</UUID>
+						<IconID>0</IconID>
+						<ForegroundColor/>
+						<BackgroundColor/>
+						<OverrideURL/>
+						<Tags/>
+						
+						
+						
+						
+						
+						
+						<AutoType>
+							<Enabled>True</Enabled>
+							<DataTransferObfuscation>0</DataTransferObfuscation>
+							<Association>
+								<Window>Target Window</Window>
+								<KeystrokeSequence>{USERNAME}{TAB}{PASSWORD}{TAB}{ENTER}</KeystrokeSequence>
+							</Association>
+						</AutoType>
+					<Times>
+							<CreationTime>snxI1g4AAAA=</CreationTime>
+							<LastModificationTime>snxI1g4AAAA=</LastModificationTime>
+							<LastAccessTime>snxI1g4AAAA=</LastAccessTime>
+							<ExpiryTime>gV5E1g4AAAA=</ExpiryTime>
+							<Expires>False</Expires>
+							<UsageCount>0</UsageCount>
+							<LocationChanged>snxI1g4AAAA=</LocationChanged>
+						</Times><CustomData/><String><Key>Notes</Key><Value>Notes</Value></String><String><Key>Password</Key><Value Protected="True">s7z7x+17dqY=</Value></String><String><Key>Title</Key><Value>Sample Entry</Value></String><String><Key>URL</Key><Value>https://keepass.info/</Value></String><String><Key>UserName</Key><Value>User Name</Value></String></Entry></History></Entry><Entry>
+				<UUID>Ir9sVl9jWk6rNkk6Gr0CVw==</UUID>
+				<IconID>0</IconID>
+				<ForegroundColor/>
+				<BackgroundColor/>
+				<OverrideURL/>
+				<Tags/>
+				
+				
+				
+				
+				
+				
+				
+				<AutoType>
+					<Enabled>True</Enabled>
+					<DataTransferObfuscation>0</DataTransferObfuscation>
+					<Association>
+						<Window>*Test Form - KeePass*</Window>
+						<KeystrokeSequence/>
+					</Association>
+				</AutoType>
+				
+			<Times>
+					<CreationTime>snxI1g4AAAA=</CreationTime>
+					<LastModificationTime>9XxI1g4AAAA=</LastModificationTime>
+					<LastAccessTime>9XxI1g4AAAA=</LastAccessTime>
+					<ExpiryTime>gV5E1g4AAAA=</ExpiryTime>
+					<Expires>False</Expires>
+					<UsageCount>2</UsageCount>
+					<LocationChanged>snxI1g4AAAA=</LocationChanged>
+				</Times><CustomData/><String><Key>Notes</Key><Value></Value></String><String><Key>Password</Key><Value Protected="True">tX0ntAI=</Value></String><String><Key>Title</Key><Value>Sample Entry #2</Value></String><String><Key>URL</Key><Value>https://keepass.info/help/kb/testform.html</Value></String><String><Key>UserName</Key><Value>Michael321</Value></String><Binary><Key>keepasslogo.jpeg</Key><Value Ref="1"/></Binary><History><Entry>
+						<UUID>Ir9sVl9jWk6rNkk6Gr0CVw==</UUID>
+						<IconID>0</IconID>
+						<ForegroundColor/>
+						<BackgroundColor/>
+						<OverrideURL/>
+						<Tags/>
+						
+						
+						
+						
+						
+						<AutoType>
+							<Enabled>True</Enabled>
+							<DataTransferObfuscation>0</DataTransferObfuscation>
+							<Association>
+								<Window>*Test Form - KeePass*</Window>
+								<KeystrokeSequence/>
+							</Association>
+						</AutoType>
+					<Times>
+							<CreationTime>snxI1g4AAAA=</CreationTime>
+							<LastModificationTime>snxI1g4AAAA=</LastModificationTime>
+							<LastAccessTime>3HxI1g4AAAA=</LastAccessTime>
+							<ExpiryTime>gV5E1g4AAAA=</ExpiryTime>
+							<Expires>False</Expires>
+							<UsageCount>1</UsageCount>
+							<LocationChanged>snxI1g4AAAA=</LocationChanged>
+						</Times><CustomData/><String><Key>Password</Key><Value Protected="True">M0ZFjAg=</Value></String><String><Key>Title</Key><Value>Sample Entry #2</Value></String><String><Key>URL</Key><Value>https://keepass.info/help/kb/testform.html</Value></String><String><Key>UserName</Key><Value>Michael321</Value></String></Entry></History></Entry></Group><DeletedObjects><DeletedObject>
+				<UUID>o14UeY2rdEu91xd7zplvbg==</UUID>
+				<DeletionTime>znxI1g4AAAA=</DeletionTime>
+			</DeletedObject><DeletedObject>
+				<UUID>cY33qxU6X0m57PFrXzzpiQ==</UUID>
+				<DeletionTime>znxI1g4AAAA=</DeletionTime>
+			</DeletedObject><DeletedObject>
+				<UUID>C5SbN53uY0GkrKwAZNh8mg==</UUID>
+				<DeletionTime>znxI1g4AAAA=</DeletionTime>
+			</DeletedObject><DeletedObject>
+				<UUID>5UwK3Plej0avr6qSNIVRVg==</UUID>
+				<DeletionTime>znxI1g4AAAA=</DeletionTime>
+			</DeletedObject><DeletedObject>
+				<UUID>vqTY/moeS0uVIVHBhCuE+g==</UUID>
+				<DeletionTime>znxI1g4AAAA=</DeletionTime>
+			</DeletedObject><DeletedObject>
+				<UUID>lC6uJqiaf0en87c7u1CBtQ==</UUID>
+				<DeletionTime>znxI1g4AAAA=</DeletionTime>
+			</DeletedObject></DeletedObjects></Root></KeePassFile>

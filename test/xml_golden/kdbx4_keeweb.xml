@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><KeePassFile><Meta>
+		<Generator>KeePass</Generator>
+		<SettingsChanged>a2zo1Q4AAAA=</SettingsChanged>
+		<DatabaseName>kdbx4_keeweb</DatabaseName>
+		<DatabaseNameChanged>dWzo1Q4AAAA=</DatabaseNameChanged>
+		<DatabaseDescription></DatabaseDescription>
+		<DatabaseDescriptionChanged>XWzo1Q4AAAA=</DatabaseDescriptionChanged>
+		<DefaultUserName></DefaultUserName>
+		<DefaultUserNameChanged>XWzo1Q4AAAA=</DefaultUserNameChanged>
+		<MaintenanceHistoryDays>365</MaintenanceHistoryDays>
+		<Color></Color>
+		<MasterKeyChanged>cWzo1Q4AAAA=</MasterKeyChanged>
+		<MasterKeyChangeRec>-1</MasterKeyChangeRec>
+		<MasterKeyChangeForce>-1</MasterKeyChangeForce>
+		<MemoryProtection>
+			<ProtectTitle>False</ProtectTitle>
+			<ProtectUserName>False</ProtectUserName>
+			<ProtectPassword>True</ProtectPassword>
+			<ProtectURL>False</ProtectURL>
+			<ProtectNotes>False</ProtectNotes>
+		</MemoryProtection>
+		<RecycleBinEnabled>True</RecycleBinEnabled>
+		<RecycleBinUUID>LBiqCV4rY6h4Md9U8gRHzg==</RecycleBinUUID>
+		<RecycleBinChanged>XWzo1Q4AAAA=</RecycleBinChanged>
+		<EntryTemplatesGroup>AAAAAAAAAAAAAAAAAAAAAA==</EntryTemplatesGroup>
+		<EntryTemplatesGroupChanged>XWzo1Q4AAAA=</EntryTemplatesGroupChanged>
+		<HistoryMaxItems>10</HistoryMaxItems>
+		<HistoryMaxSize>6291456</HistoryMaxSize>
+		<LastSelectedGroup>yuHkBSav2zf/ofNaoc8c2g==</LastSelectedGroup>
+		<LastTopVisibleGroup>yuHkBSav2zf/ofNaoc8c2g==</LastTopVisibleGroup>
+		
+	<CustomData><Item><Key>KeePassRPC.Config</Key><Value>{"version":3,"defaultMatchAccuracy":"Domain","matchedURLAccuracyOverrides":{},"defaultPlaceholderHandling":"Disabled"}</Value></Item></CustomData><CustomIcons/></Meta><Root><Group>
+			<UUID>yuHkBSav2zf/ofNaoc8c2g==</UUID>
+			<Name>kdbx4_keeweb</Name>
+			<Notes></Notes>
+			<IconID>49</IconID>
+			
+			<IsExpanded>True</IsExpanded>
+			<DefaultAutoTypeSequence></DefaultAutoTypeSequence>
+			<EnableAutoType>null</EnableAutoType>
+			<EnableSearching>null</EnableSearching>
+			<LastTopVisibleEntry>1WpgTzW/VnmruxUYcGcubA==</LastTopVisibleEntry>
+			
+			
+		<Times>
+				<CreationTime>XWzo1Q4AAAA=</CreationTime>
+				<LastModificationTime>dWzo1Q4AAAA=</LastModificationTime>
+				<LastAccessTime>dWzo1Q4AAAA=</LastAccessTime>
+				<ExpiryTime>XWzo1Q4AAAA=</ExpiryTime>
+				<Expires>False</Expires>
+				<UsageCount>0</UsageCount>
+				<LocationChanged>XWzo1Q4AAAA=</LocationChanged>
+			</Times><CustomData/><Group>
+				<UUID>LBiqCV4rY6h4Md9U8gRHzg==</UUID>
+				<Name>Recycle Bin</Name>
+				<Notes></Notes>
+				<IconID>43</IconID>
+				
+				<IsExpanded>True</IsExpanded>
+				<DefaultAutoTypeSequence></DefaultAutoTypeSequence>
+				<EnableAutoType>false</EnableAutoType>
+				<EnableSearching>false</EnableSearching>
+				<LastTopVisibleEntry>AAAAAAAAAAAAAAAAAAAAAA==</LastTopVisibleEntry>
+			<Times>
+					<CreationTime>XWzo1Q4AAAA=</CreationTime>
+					<LastModificationTime>XWzo1Q4AAAA=</LastModificationTime>
+					<LastAccessTime>XWzo1Q4AAAA=</LastAccessTime>
+					<ExpiryTime>XWzo1Q4AAAA=</ExpiryTime>
+					<Expires>False</Expires>
+					<UsageCount>0</UsageCount>
+					<LocationChanged>XWzo1Q4AAAA=</LocationChanged>
+				</Times><CustomData/></Group><Entry>
+				<UUID>1WpgTzW/VnmruxUYcGcubA==</UUID>
+				<IconID>0</IconID>
+				<ForegroundColor></ForegroundColor>
+				<BackgroundColor></BackgroundColor>
+				<OverrideURL></OverrideURL>
+				<Tags>tag1;tag2;tag3;tag4</Tags>
+				
+				
+				
+				
+				
+				
+				<AutoType>
+					<Enabled>True</Enabled>
+					<DataTransferObfuscation>0</DataTransferObfuscation>
+				</AutoType>
+				
+			<Times>
+					<CreationTime>YGzo1Q4AAAA=</CreationTime>
+					<LastModificationTime>FTS/1w4AAAA=</LastModificationTime>
+					<LastAccessTime>VTS/1w4AAAA=</LastAccessTime>
+					<ExpiryTime>YGzo1Q4AAAA=</ExpiryTime>
+					<Expires>False</Expires>
+					<UsageCount>5</UsageCount>
+					<LocationChanged>YGzo1Q4AAAA=</LocationChanged>
+				</Times><CustomData/><String><Key>Notes</Key><Value></Value></String><String><Key>Password</Key><Value Protected="True">6I3a</Value></String><String><Key>Title</Key><Value>new entry</Value></String><String><Key>URL</Key><Value></Value></String><String><Key>UserName</Key><Value>abc</Value></String><History><Entry>
+						<UUID>1WpgTzW/VnmruxUYcGcubA==</UUID>
+						<IconID>0</IconID>
+						<ForegroundColor></ForegroundColor>
+						<BackgroundColor></BackgroundColor>
+						<OverrideURL></OverrideURL>
+						<Tags></Tags>
+						
+						
+						
+						
+						
+						
+						<AutoType>
+							<Enabled>True</Enabled>
+							<DataTransferObfuscation>0</DataTransferObfuscation>
+						</AutoType>
+					<Times>
+							<CreationTime>YGzo1Q4AAAA=</CreationTime>
+							<LastModificationTime>Zmzo1Q4AAAA=</LastModificationTime>
+							<LastAccessTime>KC2/1w4AAAA=</LastAccessTime>
+							<ExpiryTime>YGzo1Q4AAAA=</ExpiryTime>
+							<Expires>False</Expires>
+							<UsageCount>2</UsageCount>
+							<LocationChanged>YGzo1Q4AAAA=</LocationChanged>
+						</Times><CustomData/><String><Key>Notes</Key><Value></Value></String><String><Key>Password</Key><Value Protected="True">BW+m</Value></String><String><Key>Title</Key><Value>new entry</Value></String><String><Key>URL</Key><Value></Value></String><String><Key>UserName</Key><Value>abc</Value></String></Entry><Entry>
+						<UUID>1WpgTzW/VnmruxUYcGcubA==</UUID>
+						<IconID>0</IconID>
+						<ForegroundColor></ForegroundColor>
+						<BackgroundColor></BackgroundColor>
+						<OverrideURL></OverrideURL>
+						<Tags>tag1;tag2;tag3</Tags>
+						
+						
+						
+						
+						
+						
+						<AutoType>
+							<Enabled>True</Enabled>
+							<DataTransferObfuscation>0</DataTransferObfuscation>
+						</AutoType>
+					<Times>
+							<CreationTime>YGzo1Q4AAAA=</CreationTime>
+							<LastModificationTime>CjS/1w4AAAA=</LastModificationTime>
+							<LastAccessTime>CjS/1w4AAAA=</LastAccessTime>
+							<ExpiryTime>YGzo1Q4AAAA=</ExpiryTime>
+							<Expires>False</Expires>
+							<UsageCount>3</UsageCount>
+							<LocationChanged>YGzo1Q4AAAA=</LocationChanged>
+						</Times><CustomData/><String><Key>Notes</Key><Value></Value></String><String><Key>Password</Key><Value Protected="True">O5eF</Value></String><String><Key>Title</Key><Value>new entry</Value></String><String><Key>URL</Key><Value></Value></String><String><Key>UserName</Key><Value>abc</Value></String></Entry></History></Entry></Group><DeletedObjects/></Root></KeePassFile>

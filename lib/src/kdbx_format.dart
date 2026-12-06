@@ -10,7 +10,6 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:kdbx/kdbx.dart';
 import 'package:kdbx/src/crypto/key_encrypter_kdf.dart';
 import 'package:kdbx/src/crypto/protected_salt_generator.dart';
-import 'package:kdbx/src/internal/consts.dart';
 import 'package:kdbx/src/internal/crypto_utils.dart';
 import 'package:kdbx/src/internal/extension_utils.dart';
 import 'package:kdbx/src/internal/pointycastle_argon2.dart';
@@ -21,6 +20,8 @@ import 'package:kdbx/src/kdbx_object.dart';
 import 'package:kdbx/src/kdbx_xml.dart';
 import 'package:kdbx/src/utils/byte_utils.dart';
 import 'package:kdbx/src/utils/gzip.dart';
+import 'package:kdbx/src/utils/xml_parser.dart';
+import 'package:kdbx/src/utils/xml_writer.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:pointycastle/export.dart';
@@ -144,35 +145,50 @@ class KdbxBody extends KdbxNode {
   @visibleForTesting
   List<KdbxDeletedObject> get deletedObjects => ctx._deletedObjects;
 
+  /// How a save's time is divided between its stages, roughly as it is spent: building each entry's XML, protecting the
+  /// protected values, writing the XML text, then compressing and encrypting it
+  static const _saveBuildEnd = 0.40;
+  static const _saveProtectEnd = 0.47;
+  static const _saveWriteEnd = 0.70;
+
+  /// The XML of the file, as UTF-8 bytes, built and written in slices of work between which [progress] pauses
+  Future<Uint8List> _xmlBytes(KdbxFile kdbxFile,
+      ProtectedSaltGenerator saltGenerator, KdbxProgress progress) async {
+    kdbxFile.beginSave();
+    final xml = await generateXmlAsync(
+      saltGenerator,
+      progress.stage(0.03, _saveBuildEnd),
+      progress.stage(_saveBuildEnd, _saveProtectEnd),
+    );
+    return writeXmlBytes(xml, progress.stage(_saveProtectEnd, _saveWriteEnd));
+  }
+
   Future<void> writeV3(WriterHelper writer, KdbxFile kdbxFile,
-      ProtectedSaltGenerator saltGenerator) async {
-    final xml = generateXml(saltGenerator);
-    final xmlBytes = utf8.encode(xml.toXmlString());
+      ProtectedSaltGenerator saltGenerator,
+      [KdbxProgress? progress]) async {
+    progress ??= KdbxProgress.none();
+    final xmlBytes = await _xmlBytes(kdbxFile, saltGenerator, progress);
     final compressedBytes = (kdbxFile.header.compression == Compression.gzip
-        ? KdbxFormat._gzipEncode(xmlBytes)
+        ? await gzipEncodeAsync(xmlBytes)
         : xmlBytes);
 
     final encrypted = await _encryptV3(kdbxFile, compressedBytes);
     writer.writeBytes(encrypted);
   }
 
-  void writeV4(WriterHelper writer, KdbxFile kdbxFile,
-      ProtectedSaltGenerator saltGenerator, KeysV4 keys) {
+  Future<void> writeV4(WriterHelper writer, KdbxFile kdbxFile,
+      ProtectedSaltGenerator saltGenerator, KeysV4 keys,
+      [KdbxProgress? progress]) async {
+    progress ??= KdbxProgress.none();
     final bodyWriter = WriterHelper();
-    final xml = generateXml(saltGenerator);
+    final xmlBytes = await _xmlBytes(kdbxFile, saltGenerator, progress);
     kdbxFile.header.innerHeader.updateBinaries(kdbxFile.ctx.binariesIterable);
     kdbxFile.header.writeInnerHeader(bodyWriter);
-    bodyWriter.writeBytes(utf8.encode(xml.toXmlString()));
-    final compressedBytes = (kdbxFile.header.compression == Compression.gzip
-        ? KdbxFormat._gzipEncode(bodyWriter.output.toBytes())
-        : bodyWriter.output.toBytes());
-    final encrypted = _encryptV4(
-      kdbxFile,
-      compressedBytes,
-      keys.cipherKey,
+    bodyWriter.writeBytes(xmlBytes);
+    final transformed = await kdbxFile.kdbxFormat.bodyTransformer.encode(
+      bodyWriter.output.takeBytes(),
+      KdbxFormat._bodyParams(kdbxFile.header, keys),
     );
-    final transformed = kdbxFile.kdbxFormat
-        .hmacBlockTransformerEncrypt(keys.hmacKey, encrypted);
     writer.writeBytes(transformed);
   }
 
@@ -191,25 +207,6 @@ class KdbxBody extends KdbxNode {
     return encrypted;
   }
 
-  Uint8List _encryptV4(
-      KdbxFile kdbxFile, Uint8List compressedBytes, Uint8List cipherKey) {
-    final header = kdbxFile.header;
-    final cipher = header.cipher;
-    if (cipher == Cipher.aes) {
-      _logger.fine('We need AES');
-      final result = kdbxFile.kdbxFormat
-          ._encryptContentV4(header, cipherKey, compressedBytes);
-//      _logger.fine('Result: ${ByteUtils.toHexList(result)}');
-      return result;
-    } else if (cipher == Cipher.chaCha20) {
-      _logger.fine('We need chacha20');
-      return kdbxFile.kdbxFormat
-          .transformContentV4ChaCha20(header, compressedBytes, cipherKey);
-    } else {
-      throw UnsupportedError('Unsupported cipherId $cipher');
-    }
-  }
-
   KdbxReadWriteContext get ctx => rootGroup.ctx;
 
   Map<KdbxUuid, KdbxObject> _createObjectIndex() => Map.fromEntries({
@@ -218,6 +215,26 @@ class KdbxBody extends KdbxNode {
       }.map((k, e) => MapEntry(e.uuid, e)).entries);
 
   MergeContext merge(KdbxBody other) {
+    final (mergeContext, incomingDeleted) = _startMerge(other);
+    rootGroup.merge(mergeContext, other.rootGroup);
+    _finishMerge(other, mergeContext, incomingDeleted);
+    return mergeContext;
+  }
+
+  /// [merge] in slices of work, between which [stage] pauses (one entry at a time). The result is the same.
+  Future<MergeContext> mergeInSlices(
+      KdbxBody other, KdbxProgressStage stage) async {
+    stage.begin();
+    final (mergeContext, incomingDeleted) = _startMerge(other);
+    await rootGroup.mergeInSlices(mergeContext, other.rootGroup,
+        KdbxEntrySlices(stage, other.rootGroup.getAllEntries().length));
+    _finishMerge(other, mergeContext, incomingDeleted);
+    stage.end();
+    return mergeContext;
+  }
+
+  (MergeContext, Map<KdbxUuid, KdbxDeletedObject>) _startMerge(
+      KdbxBody other) {
     // sync deleted objects.
     final deleted =
         Map.fromEntries(ctx._deletedObjects.map((e) => MapEntry(e.uuid, e)));
@@ -247,8 +264,11 @@ class KdbxBody extends KdbxNode {
       }
     }
     meta.merge(other.meta, mergeContext);
-    rootGroup.merge(mergeContext, other.rootGroup);
+    return (mergeContext, incomingDeleted);
+  }
 
+  void _finishMerge(KdbxBody other, MergeContext mergeContext,
+      Map<KdbxUuid, KdbxDeletedObject> incomingDeleted) {
     // remove deleted objects
     for (final incomingDelete in incomingDeleted.values) {
       final object = mergeContext.objectIndex[incomingDelete.uuid];
@@ -268,21 +288,40 @@ class KdbxBody extends KdbxNode {
 
     cleanup();
 
-    _logger.info('Finished merging:\n${mergeContext.debugChanges()}');
-    final incomingObjects = other._createObjectIndex();
-    _logger.info('Merged: ${mergeContext.merged} vs. '
+    // Built only when logged: describing every change of a large merge takes a while
+    _logger.info(() => 'Finished merging:\n${mergeContext.debugChanges()}');
+    _logger.info(() => 'Merged: ${mergeContext.merged} vs. '
         '(local objects: ${mergeContext.objectIndex.length}, '
-        'incoming objects: ${incomingObjects.length})');
+        'incoming objects: ${other._createObjectIndex().length})');
 
     // sanity checks
     if (mergeContext.merged.keys.length != mergeContext.objectIndex.length) {
       //throw Exception('WTF merge failure');
       // TODO figure out what went wrong.
     }
-    return mergeContext;
   }
 
   KdbxGroup import(KdbxBody other, {String? groupName}) {
+    final (destGroup, importedUuidMap) = _startImport(other, groupName);
+    destGroup.import(other.rootGroup, importedUuidMap);
+    _finishImport(other, destGroup, importedUuidMap);
+    return destGroup;
+  }
+
+  /// [import] in slices of work, between which [stage] pauses (one entry at a time). The result is the same.
+  Future<KdbxGroup> importInSlices(KdbxBody other, KdbxProgressStage stage,
+      {String? groupName}) async {
+    stage.begin();
+    final (destGroup, importedUuidMap) = _startImport(other, groupName);
+    await destGroup.importInSlices(other.rootGroup, importedUuidMap,
+        KdbxEntrySlices(stage, other.rootGroup.getAllEntries().length));
+    _finishImport(other, destGroup, importedUuidMap);
+    stage.end();
+    return destGroup;
+  }
+
+  (KdbxGroup, Map<KdbxUuid, KdbxUuid>) _startImport(
+      KdbxBody other, String? groupName) {
     // deleted objects from other are now cleared since no merge against them can happen
 
     // import binaries
@@ -299,8 +338,11 @@ class KdbxBody extends KdbxNode {
         parent: rootGroup,
         name: groupName ?? 'Imported at ${clock.now()}');
     rootGroup.addGroup(destGroup);
-    destGroup.import(other.rootGroup, importedUuidMap);
+    return (destGroup, importedUuidMap);
+  }
 
+  void _finishImport(KdbxBody other, KdbxGroup destGroup,
+      Map<KdbxUuid, KdbxUuid> importedUuidMap) {
     if ((other.meta.recycleBinEnabled.get() ?? false) &&
         other.meta.recycleBinUUID.get() != null) {
       final binUuid = importedUuidMap[other.meta.recycleBinUUID.get()];
@@ -312,7 +354,6 @@ class KdbxBody extends KdbxNode {
     cleanup();
 
     _logger.info('Finished importing');
-    return destGroup;
   }
 
   void cleanup() {
@@ -399,43 +440,101 @@ class KdbxBody extends KdbxNode {
     for (final el in rootGroupNode.findAllElements(KdbxXml.NODE_VALUE).where(
         (el) =>
             el.getAttribute(KdbxXml.ATTR_PROTECTED)?.toLowerCase() == 'true')) {
-      final pv = KdbxFile.protectedValues[el];
-      if (pv != null) {
-        final newValue = saltGenerator.encryptToBase64(pv.getText());
-        el.children.clear();
-        el.children.add(xml.XmlText(newValue));
-      } else {
-//        assert((() {
-//          _logger.severe('Unable to find protected value for $el ${el.parent.parent} (children: ${el.children})');
-//          return false;
-//        })());
-        // this is always an error, not just during debug.
-        throw StateError('Unable to find protected value for $el ${el.parent}');
+      _protectValue(el, saltGenerator);
+    }
+    return _document(rootGroupNode);
+  }
+
+  /// [generateXml] in slices of work, between which [build] and [protect] pause: building the XML of each entry, then
+  /// protecting the protected values in document order. The result is the same.
+  ///
+  /// The groups are written as they are once every entry has been built, so an entry added during a pause is built
+  /// then, and one removed is left out: the document is always one consistent state of the vault. An entry changed
+  /// during a pause after it was built is saved as it was before, and stays dirty (see [KdbxFormat.save]).
+  Future<xml.XmlDocument> generateXmlAsync(
+    ProtectedSaltGenerator saltGenerator,
+    KdbxProgressStage build,
+    KdbxProgressStage protect,
+  ) async {
+    build.begin();
+    final entries = rootGroup.getAllEntries().values.toList();
+    final built = Map<KdbxEntry, xml.XmlElement>.identity();
+    for (var i = 0; i < entries.length; i++) {
+      built[entries[i]] = entries[i].toXml();
+      if (build.due) {
+        await build.pause(i + 1, entries.length);
+      }
+    }
+    final rootGroupNode = rootGroup.toXmlUsing(built);
+    build.end();
+
+    // The parts of the document that can hold protected values, in document order: each child of a group that is not
+    // itself a group (entries, mostly)
+    protect.begin();
+    final parts = <xml.XmlElement>[];
+    void collect(xml.XmlElement group) {
+      for (final child in group.children) {
+        if (child is xml.XmlElement) {
+          if (child.name.qualified == KdbxXml.NODE_GROUP) {
+            collect(child);
+          } else {
+            parts.add(child);
+          }
+        }
       }
     }
 
-    final builder = xml.XmlBuilder();
-    builder.processing(
-        'xml', 'version="1.0" encoding="utf-8" standalone="yes"');
-    builder.element(
-      'KeePassFile',
-      nest: [
-        meta.toXml(),
-        () => builder.element('Root', nest: [
-              rootGroupNode,
-              XmlUtils.createNode(
-                KdbxXml.NODE_DELETED_OBJECTS,
-                ctx._deletedObjects.map((e) => e.toXml()).toList(),
-              ),
-            ]),
-      ],
-    );
-//    final doc = xml.XmlDocument();
-//    doc.children.add(xml.XmlProcessing(
-//        'xml', 'version="1.0" encoding="utf-8" standalone="yes"'));
-    final node = builder.buildDocument();
+    collect(rootGroupNode);
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      void protectIfProtected(xml.XmlElement el) {
+        if (el.getAttribute(KdbxXml.ATTR_PROTECTED)?.toLowerCase() == 'true') {
+          _protectValue(el, saltGenerator);
+        }
+      }
 
-    return node;
+      if (part.name.qualified == KdbxXml.NODE_VALUE) {
+        protectIfProtected(part);
+      }
+      XmlUtils.forEachDescendantElement(
+          part, KdbxXml.NODE_VALUE, protectIfProtected);
+      if (protect.due) {
+        await protect.pause(i + 1, parts.length);
+      }
+    }
+    protect.end();
+    return _document(rootGroupNode);
+  }
+
+  void _protectValue(
+      xml.XmlElement el, ProtectedSaltGenerator saltGenerator) {
+    final pv = KdbxFile.protectedValues[el];
+    if (pv != null) {
+      final newValue = saltGenerator.encryptToBase64(pv.getText());
+      el.children.clear();
+      el.children.add(xml.XmlText(newValue));
+    } else {
+      // this is always an error, not just during debug.
+      throw StateError('Unable to find protected value for $el ${el.parent}');
+    }
+  }
+
+  xml.XmlDocument _document(xml.XmlElement rootGroupNode) {
+    // Built directly rather than with an XmlBuilder, which would copy the whole tree of entries once more
+    final metaNode = meta.toXml();
+    final deletedObjectsNode = XmlUtils.createNode(
+      KdbxXml.NODE_DELETED_OBJECTS,
+      ctx._deletedObjects.map((e) => e.toXml()).toList(),
+    );
+    return xml.XmlDocument([
+      xml.XmlProcessing(
+          'xml', 'version="1.0" encoding="utf-8" standalone="yes"'),
+      xml.XmlElement(xml.XmlName('KeePassFile'), const [], [
+        metaNode,
+        xml.XmlElement(
+            xml.XmlName('Root'), const [], [rootGroupNode, deletedObjectsNode]),
+      ]),
+    ]);
   }
 }
 
@@ -552,6 +651,14 @@ class KdbxFormat {
   final KdfCache cache;
   static bool dartWebWorkaround = false;
 
+  /// Compresses, encrypts and authenticates KDBX 4 bodies (and does the reverse). An app can replace it with one that
+  /// does the work away from its UI, such as in a Web Worker.
+  KdbxBodyTransformer bodyTransformer = const DartKdbxBodyTransformer();
+
+  /// The progress of a [read] or [save] that is not given one: for an app to show the progress of every vault operation
+  /// and keep its UI responsive without passing a [KdbxProgress] everywhere
+  KdbxProgress Function(KdbxOperation operation)? defaultProgress;
+
   /// Creates a new, empty [KdbxFile] with default settings.
   /// If [header] is not given by default a kdbx 4.1 file will be created.
   KdbxFile create(
@@ -578,19 +685,106 @@ class KdbxFormat {
     );
   }
 
-  Future<KdbxFile> read(Uint8List input, Credentials credentials) async {
-    final reader = ReaderHelper(input);
-    final header = KdbxHeader.read(reader);
-    if (header.version.major == KdbxVersion.V3.major) {
-      return await _loadV3(header, reader, credentials);
-    } else if (header.version.major == KdbxVersion.V4.major) {
-      return await _loadV4(header, reader, credentials);
-    } else {
-      _logger.finer('Unsupported version for $header');
-      throw KdbxUnsupportedException('Unsupported kdbx version '
-          '${header.version}.'
-          ' Only 3.x and 4.x is supported.');
+  /// Reads a file.
+  ///
+  /// [progress] (or else [defaultProgress]) is told how far the read has got, and makes it pause between slices of
+  /// work so that the app stays responsive.
+  Future<KdbxFile> read(Uint8List input, Credentials credentials,
+      {KdbxProgress? progress}) async {
+    progress ??=
+        defaultProgress?.call(KdbxOperation.read) ?? KdbxProgress.none();
+    var success = false;
+    progress.start();
+    try {
+      final reader = ReaderHelper(input);
+      final header = KdbxHeader.read(reader);
+      final KdbxFile file;
+      if (header.version.major == KdbxVersion.V3.major) {
+        file = await _loadV3(header, reader, credentials, progress);
+      } else if (header.version.major == KdbxVersion.V4.major) {
+        file = await _loadV4(header, reader, credentials, progress);
+      } else {
+        _logger.finer('Unsupported version for $header');
+        throw KdbxUnsupportedException('Unsupported kdbx version '
+            '${header.version}.'
+            ' Only 3.x and 4.x is supported.');
+      }
+      success = true;
+      return file;
+    } finally {
+      progress.done(success: success);
     }
+  }
+
+  /// How a read's time is divided between its stages, roughly as it is spent: deriving the key, checking, decrypting
+  /// and decompressing, decoding the UTF-8, parsing the XML, decrypting the protected values and building the model
+  static const _readKeysEnd = 0.03;
+  static const _readBodyEnd = 0.20;
+  static const _readDecodeEnd = 0.25;
+  static const _readParseEnd = 0.55;
+  static const _readProtectedEnd = 0.62;
+
+  static KdbxBodyParams _bodyParams(KdbxHeader header, KeysV4 keys) {
+    final cipher = header.cipher;
+    if (cipher == null) {
+      throw UnsupportedError('Unsupported cipher');
+    }
+    return KdbxBodyParams(
+      cipher: cipher,
+      cipherKey: keys.cipherKey,
+      iv: header.fields[HeaderFields.EncryptionIV]!.bytes,
+      hmacKey: keys.hmacKey,
+      compressed: header.compression == Compression.gzip,
+    );
+  }
+
+  /// The XML of a file read into its model: the UTF-8 decoded, the XML parsed and the model built in slices of work
+  /// between which [progress] pauses
+  Future<KdbxBody> _loadXmlBytes(KdbxReadWriteContext ctx, KdbxHeader header,
+      Uint8List xmlBytes, KdbxProgress progress) async {
+    final xmlString = await decodeUtf8InSlices(
+        xmlBytes, progress.stage(_readBodyEnd, _readDecodeEnd));
+    final document = await parseXmlDocumentInSlices(
+        xmlString, progress.stage(_readDecodeEnd, _readParseEnd));
+    return _processParsedXml(
+      ctx,
+      header,
+      document,
+      progress.stage(_readParseEnd, _readProtectedEnd),
+      progress.stage(_readProtectedEnd, 1),
+    );
+  }
+
+  /// `utf8.decode(bytes)`, a piece at a time, with a pause between pieces when [stage] has one due
+  @visibleForTesting
+  static Future<String> decodeUtf8InSlices(
+      Uint8List bytes, KdbxProgressStage stage) async {
+    const piece = 1 << 20;
+    stage.begin();
+    if (bytes.length <= piece) {
+      return utf8.decode(bytes);
+    }
+    final text = StringBuffer();
+    var start = 0;
+    while (start < bytes.length) {
+      var end = start + piece < bytes.length ? start + piece : bytes.length;
+      // Not in the middle of a character: back to the first byte of a sequence (continuation bytes are 10xxxxxx)
+      final limit = end;
+      while (end < bytes.length && end > start && (bytes[end] & 0xC0) == 0x80) {
+        end--;
+      }
+      if (end == start) {
+        // Not UTF-8 at all: decoding it fails as decoding the whole would
+        end = limit;
+      }
+      text.write(utf8.decode(Uint8List.sublistView(bytes, start, end)));
+      start = end;
+      if (stage.due) {
+        await stage.pause(start, bytes.length);
+      }
+    }
+    stage.end();
+    return text.toString();
   }
 
 //TODO: perf:
@@ -641,74 +835,91 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
   }
 
   /// Saves the given file.
-  Future<Uint8List> save(KdbxFile file) async {
+  ///
+  /// [progress] (or else [defaultProgress]) is told how far the save has got, and makes it pause between slices of
+  /// work so that the app stays responsive. Objects changed while it pauses keep their changes: an object changed after
+  /// its XML was written stays dirty, for the next save.
+  Future<Uint8List> save(KdbxFile file, {KdbxProgress? progress}) async {
     _logger.finer('Saving ${file.body.rootGroup.uuid} '
         '(locked: ${file.saveLock.locked})');
-    return file.saveLock.synchronized(() => _saveSynchronized(file));
+    return file.saveLock.synchronized(() => _saveSynchronized(
+        file,
+        progress ??
+            defaultProgress?.call(KdbxOperation.save) ??
+            KdbxProgress.none()));
   }
 
-  Future<Uint8List> _saveSynchronized(KdbxFile file) async {
+  Future<Uint8List> _saveSynchronized(
+      KdbxFile file, KdbxProgress progress) async {
     final body = file.body;
     final header = file.header;
 
     final output = BytesBuilder();
     final writer = WriterHelper(output);
 
-    // Regular maintenance such as removing old history entries and unused binaries/icons
-    body.cleanup();
+    var saved = false;
+    progress.start();
+    try {
+      // Regular maintenance such as removing old history entries and unused binaries/icons
+      body.cleanup();
 
-    header.generateSalts();
-    header.write(writer);
-    final headerHash =
-        (crypto.sha256.convert(writer.output.toBytes()).bytes as Uint8List);
+      header.generateSalts();
+      header.write(writer);
+      final headerHash =
+          (crypto.sha256.convert(writer.output.toBytes()).bytes as Uint8List);
 
-    if (file.header.version < KdbxVersion.V3) {
-      throw UnsupportedError('Unsupported version ${header.version}');
-    } else if (file.header.version < KdbxVersion.V4) {
-      final streamKey =
-          file.header.fields[HeaderFields.ProtectedStreamKey]!.bytes;
-      final gen = ProtectedSaltGenerator(streamKey);
+      if (file.header.version < KdbxVersion.V3) {
+        throw UnsupportedError('Unsupported version ${header.version}');
+      } else if (file.header.version < KdbxVersion.V4) {
+        final streamKey =
+            file.header.fields[HeaderFields.ProtectedStreamKey]!.bytes;
+        final gen = ProtectedSaltGenerator(streamKey);
 
-      body.meta.headerHash.set(headerHash.buffer);
-      await body.writeV3(writer, file, gen);
-    } else if (header.version.major == KdbxVersion.V4.major) {
-      final headerBytes = writer.output.toBytes();
-      writer.writeBytes(headerHash);
-      final gen = _createProtectedSaltGenerator(header);
-      final keys = await _computeKeysV4(header, file.credentials);
-      final headerHmac = _getHeaderHmac(headerBytes, keys.hmacKey);
-      writer.writeBytes(headerHmac.bytes as Uint8List);
-      body.writeV4(writer, file, gen, keys);
-    } else {
-      throw UnsupportedError('Unsupported version ${header.version}');
+        body.meta.headerHash.set(headerHash.buffer);
+        await body.writeV3(writer, file, gen, progress);
+      } else if (header.version.major == KdbxVersion.V4.major) {
+        final headerBytes = writer.output.toBytes();
+        writer.writeBytes(headerHash);
+        final gen = _createProtectedSaltGenerator(header);
+        final keys = await _computeKeysV4(header, file.credentials);
+        final headerHmac = _getHeaderHmac(headerBytes, keys.hmacKey);
+        writer.writeBytes(headerHmac.bytes as Uint8List);
+        await body.writeV4(writer, file, gen, keys, progress);
+      } else {
+        throw UnsupportedError('Unsupported version ${header.version}');
+      }
+      saved = true;
+    } finally {
+      // Objects changed after the XML was written (the save pauses between slices of work, and awaits compression and
+      // key derivation) stay dirty
+      file.endSave(saved: saved);
+      progress.done(success: saved);
     }
-    file.onSaved();
     return output.toBytes();
   }
 
-  Future<KdbxFile> _loadV3(
-      KdbxHeader header, ReaderHelper reader, Credentials credentials) async {
-//    _getMasterKeyV3(header, credentials);
+  Future<KdbxFile> _loadV3(KdbxHeader header, ReaderHelper reader,
+      Credentials credentials, KdbxProgress progress) async {
     final masterKey = await _generateMasterKeyV3(header, credentials);
+    progress.report(_readKeysEnd);
     final encryptedPayload = reader.readRemaining();
     final content = _decryptContent(header, masterKey, encryptedPayload);
     final blocks = HashedBlockReader.readBlocks(ReaderHelper(content));
 
     _logger.finer('compression: ${header.compression}');
     final ctx = KdbxReadWriteContext(header: header);
-    if (header.compression == Compression.gzip) {
-      final xml = KdbxFormat._gzipDecode(blocks);
-      final string = utf8.decode(xml);
-      return KdbxFile(
-          ctx, this, credentials, header, _loadXml(ctx, header, string));
-    } else {
-      return KdbxFile(ctx, this, credentials, header,
-          _loadXml(ctx, header, utf8.decode(blocks)));
-    }
+    final xmlBytes = header.compression == Compression.gzip
+        ? await gzipDecodeAsync(blocks)
+        : blocks;
+    progress.report(_readBodyEnd);
+    return KdbxFile(ctx, this, credentials, header,
+        await _loadXmlBytes(ctx, header, xmlBytes, progress));
   }
 
+  /// Checks the header, derives the keys and decodes the body ([bodyTransformer]): the inner header and the XML
   Future<Uint8List> _loadV4PreDecryption(
-      KdbxHeader header, ReaderHelper reader, Credentials credentials) async {
+      KdbxHeader header, ReaderHelper reader, Credentials credentials,
+      [KdbxProgress? progress]) async {
     final headerBytes = reader.byteData.sublist(0, header.endPos);
     final hash = crypto.sha256.convert(headerBytes).bytes;
     final actualHash = reader.readBytes(hash.length);
@@ -729,16 +940,15 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
     if (!ByteUtils.eq(headerHmac.bytes, expectedHmac)) {
       throw KdbxInvalidKeyException();
     }
-//    final hmacTransformer = crypto.Hmac(crypto.sha256, hmacKey.bytes);
-//    final blockreader.readBytes(32);
-    final bodyContent = hmacBlockTransformer(keys.hmacKey, reader);
-    final decrypted = decrypt(header, bodyContent, keys.cipherKey);
+    progress?.report(_readKeysEnd);
     _logger.finer('compression: ${header.compression}');
-    if (header.compression == Compression.gzip) {
-      final content = KdbxFormat._gzipDecode(decrypted);
-      return content;
+    if (header.compression != Compression.gzip) {
+      throw StateError('Kdbx4 without compression is not yet supported.');
     }
-    throw StateError('Kdbx4 without compression is not yet supported.');
+    final content = await bodyTransformer.decode(
+        reader.readRemaining(), _bodyParams(header, keys));
+    progress?.report(_readBodyEnd);
+    return content;
   }
 
   Future<void> _loadV4PostDecryptionInnerHeader(
@@ -752,7 +962,7 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
   Future<XmlDocument> _loadV4PostDecryptionDocument(
       KdbxHeader header, Uint8List content, ReaderHelper reader) async {
     final xml = utf8.decode(reader.readRemaining());
-    return XmlDocument.parse(xml);
+    return parseXmlDocument(xml);
   }
 
   // Future<KdbxFile> _loadV4PostDecryptionTwice(
@@ -771,52 +981,21 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
   Future<KdbxFile> _loadV4PostDecryptionKdbxFile(
       KdbxHeader header, Credentials credentials, XmlDocument document) async {
     final context = KdbxReadWriteContext(header: header);
-    final body = _processParsedXml(context, header, document);
+    final body = await _processParsedXml(context, header, document);
     return KdbxFile(context, this, credentials, header, body);
   }
 
-  Future<KdbxFile> _loadV4(
-      KdbxHeader header, ReaderHelper reader, Credentials credentials) async {
-    final headerBytes = reader.byteData.sublist(0, header.endPos);
-    final hash = crypto.sha256.convert(headerBytes).bytes;
-    final actualHash = reader.readBytes(hash.length);
-    if (!ByteUtils.eq(hash, actualHash)) {
-      _logger.fine('Does not match ${ByteUtils.toHexList(hash)} '
-          'vs ${ByteUtils.toHexList(actualHash)}');
-      throw KdbxCorruptedFileException('Header hash does not match.');
-    }
-//    _logger
-//        .finest('KdfParameters: ${header.readKdfParameters.toDebugString()}');
-    _logger.finest('Header hash matches.');
-    final keys = await _computeKeysV4(header, credentials);
-    final headerHmac =
-        _getHeaderHmac(reader.byteData.sublist(0, header.endPos), keys.hmacKey);
-    final expectedHmac = reader.readBytes(headerHmac.bytes.length);
-//    _logger.fine('Expected: ${ByteUtils.toHexList(expectedHmac)}');
-//    _logger.fine('Actual  : ${ByteUtils.toHexList(headerHmac.bytes)}');
-    if (!ByteUtils.eq(headerHmac.bytes, expectedHmac)) {
-      throw KdbxInvalidKeyException();
-    }
-//    final hmacTransformer = crypto.Hmac(crypto.sha256, hmacKey.bytes);
-//    final blockreader.readBytes(32);
-    final bodyContent = hmacBlockTransformer(keys.hmacKey, reader);
-    final decrypted = decrypt(header, bodyContent, keys.cipherKey);
-    _logger.finer('compression: ${header.compression}');
-    if (header.compression == Compression.gzip) {
-      final content = KdbxFormat._gzipDecode(decrypted);
-      final contentReader = ReaderHelper(content);
-      final innerHeader =
-          KdbxHeader.readInnerHeaderFields(contentReader, header.version);
-
-//      _logger.fine('inner header fields: $headerFields');
-//      header.innerFields.addAll(headerFields);
-      header.innerHeader.updateFrom(innerHeader);
-      final xml = utf8.decode(contentReader.readRemaining());
-      final context = KdbxReadWriteContext(header: header);
-      return KdbxFile(
-          context, this, credentials, header, _loadXml(context, header, xml));
-    }
-    throw StateError('Kdbx4 without compression is not yet supported.');
+  Future<KdbxFile> _loadV4(KdbxHeader header, ReaderHelper reader,
+      Credentials credentials, KdbxProgress progress) async {
+    final content =
+        await _loadV4PreDecryption(header, reader, credentials, progress);
+    final contentReader = ReaderHelper(content);
+    final innerHeader =
+        KdbxHeader.readInnerHeaderFields(contentReader, header.version);
+    header.innerHeader.updateFrom(innerHeader);
+    final context = KdbxReadWriteContext(header: header);
+    return KdbxFile(context, this, credentials, header,
+        await _loadXmlBytes(context, header, contentReader.readRemaining(), progress));
   }
 
   Uint8List hmacBlockTransformerEncrypt(Uint8List hmacKey, Uint8List data) {
@@ -958,25 +1137,64 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
     }
   }
 
-  KdbxBody _loadXml(
-      KdbxReadWriteContext ctx, KdbxHeader header, String xmlString) {
-    final document = XmlDocument.parse(xmlString);
-    return _processParsedXml(ctx, header, document);
-  }
+  /// The elements that hold the many parts of a vault, which reading scans a part at a time
+  static const _containers = {'KeePassFile', 'Root', KdbxXml.NODE_GROUP};
 
-  KdbxBody _processParsedXml(
-      KdbxReadWriteContext ctx, KdbxHeader header, XmlDocument document) {
+  /// Builds the model from [document]. [protectedStage] and [modelStage] pause between slices of work: decrypting the
+  /// protected values, and reading the entries.
+  Future<KdbxBody> _processParsedXml(
+      KdbxReadWriteContext ctx, KdbxHeader header, XmlDocument document,
+      [KdbxProgressStage? protectedStage,
+      KdbxProgressStage? modelStage]) async {
+    protectedStage ??= KdbxProgress.none().stage(0, 1);
+    modelStage ??= KdbxProgress.none().stage(0, 1);
     final gen = _createProtectedSaltGenerator(header);
 
     KdbxReadWriteContext.setKdbxContextForNode(document, ctx);
 
-//TODO: perf: 300ms. Solutions: Enable lazy decryption; Stop Protecting JSONRPC contents; Look for Protected attribute in KdbxGroup.read() process instead of through this independent "moveNext" for loop across the entire XML structure.
-//NB: Figures for my phone in profiling mode while running the entire process twice.
-    for (final el in document
-        .findAllElements(KdbxXml.NODE_VALUE)
-        .where((el) => el.getAttributeBool(KdbxXml.ATTR_PROTECTED))) {
+    // In document order: the protected values are decrypted with one stream. The parts that can hold them are each
+    // child of the document, Root and every group that is not one of those itself (entries, mostly), scanned one at a
+    // time.
+    protectedStage.begin();
+    final parts = <XmlElement>[];
+    void collect(XmlNode container) {
+      for (final child in container.children) {
+        if (child is XmlElement) {
+          if (_containers.contains(child.name.qualified)) {
+            collect(child);
+          } else {
+            parts.add(child);
+          }
+        }
+      }
+    }
+
+    collect(document);
+    final protectedNodes = <XmlElement>[];
+    void addIfProtected(XmlElement el) {
+      if (el.attributeValue(KdbxXml.ATTR_PROTECTED)?.toLowerCase() == 'true') {
+        protectedNodes.add(el);
+      }
+    }
+
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      if (part.name.qualified == KdbxXml.NODE_VALUE) {
+        addIfProtected(part);
+      }
+      XmlUtils.forEachDescendantElement(part, KdbxXml.NODE_VALUE, addIfProtected);
+      if (protectedStage.due) {
+        await protectedStage.pause(i + 1, parts.length * 2);
+      }
+    }
+    for (var i = 0; i < protectedNodes.length; i++) {
+      final el = protectedNodes[i];
+      if (protectedStage.due) {
+        await protectedStage.pause(
+            protectedNodes.length + i, protectedNodes.length * 2);
+      }
       try {
-        final pw = gen.decryptBase64(el.text.trim());
+        final pw = gen.decryptBase64(el.textContent.trim());
         if (pw == null) {
           continue;
         }
@@ -997,7 +1215,9 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
         rethrow;
       }
     }
+    protectedStage.end();
 
+    modelStage.begin();
     final keePassFile = document.findElements('KeePassFile').single;
     final meta = keePassFile.findElements('Meta').single;
     final root = keePassFile.findElements('Root').single;
@@ -1018,8 +1238,13 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
         [];
     ctx.initContext(binaries, deletedObjects);
 
-    final rootGroup =
-        KdbxGroup.read(ctx, null, root.findElements(KdbxXml.NODE_GROUP).single);
+    // The groups first, then their entries a few at a time
+    final unreadEntries = <(KdbxGroup, XmlElement)>[];
+    final rootGroup = KdbxGroup.read(
+        ctx, null, root.findElements(KdbxXml.NODE_GROUP).single,
+        unreadEntries: unreadEntries);
+    await KdbxGroup.readEntries(ctx, unreadEntries, modelStage);
+    modelStage.end();
     _logger.fine('successfully read Meta.');
     return KdbxBody.read(keePassFile, kdbxMeta, rootGroup);
   }
@@ -1071,12 +1296,6 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
     return decrypted;
   }
 
-  Uint8List _encryptContentV4(
-      KdbxHeader header, Uint8List cipherKey, Uint8List bytes) {
-    final encryptionIv = header.fields[HeaderFields.EncryptionIV]!.bytes;
-    return KdbxFormat._encryptDataAes(cipherKey, bytes, encryptionIv);
-  }
-
   static Future<Uint8List> _generateMasterKeyV3(
       KdbxHeader header, Credentials credentials) async {
     final rounds = header.v3KdfTransformRounds;
@@ -1101,8 +1320,4 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
     return AesHelper.processBlocks(
         encryptCipher, AesHelper.pad(payload, encryptCipher.blockSize));
   }
-
-  static Uint8List _gzipEncode(Uint8List bytes) => gzipEncode(bytes);
-
-  static Uint8List _gzipDecode(Uint8List bytes) => gzipDecode(bytes);
 }
