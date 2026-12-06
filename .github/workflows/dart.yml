@@ -22,14 +22,14 @@ jobs:
         codesign --remove-signature $(which dart)
       if: startsWith(matrix.os, 'macos')
     # The committed libargon2_ffi.dylib is x86_64 only; macos-latest is arm64.
-    # Build a universal replacement from kee-org/argon2_ffi at d829415, which
+    # Build a universal replacement from kee-org/argon2_ffi at d844f43, which
     # computes Argon2id (type 2) correctly and honours the version argument.
     # Earlier argon2_ffi commits return wrong results for Argon2id.
     - name: Build argon2 native library (macOS)
       if: startsWith(matrix.os, 'macos')
       run: |
         git clone https://github.com/kee-org/argon2_ffi.git "$RUNNER_TEMP/argon2_ffi"
-        git -C "$RUNNER_TEMP/argon2_ffi" checkout d82941541f8a43910c33a190129371abfb51756c
+        git -C "$RUNNER_TEMP/argon2_ffi" checkout d844f43937836ebb03ca99c84d78162c15e38402
         cmake -S "$RUNNER_TEMP/argon2_ffi/ios/Classes" -B "$RUNNER_TEMP/argon2_build" \
           -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
         cmake --build "$RUNNER_TEMP/argon2_build"
@@ -45,7 +45,7 @@ jobs:
         src="$(cygpath -m "$RUNNER_TEMP")/argon2_ffi"
         build="$(cygpath -m "$RUNNER_TEMP")/argon2_build"
         git clone https://github.com/kee-org/argon2_ffi.git "$src"
-        git -C "$src" checkout d82941541f8a43910c33a190129371abfb51756c
+        git -C "$src" checkout d844f43937836ebb03ca99c84d78162c15e38402
         cmake -S "$src/ios/Classes" -B "$build" -A x64
         cmake --build "$build" --config Release
         cp "$build/Release/argon2_ffi.dll" argon2_ffi_plugin.dll
