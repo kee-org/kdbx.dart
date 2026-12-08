@@ -2,13 +2,13 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
 import 'package:kdbx/src/internal/extension_utils.dart';
 import 'package:kdbx/src/kdbx_format.dart';
 import 'package:kdbx/src/kdbx_object.dart';
 import 'package:kdbx/src/kdbx_xml.dart';
 import 'package:kdbx/src/kee_vault_model/browser_entry_settings_v1.dart';
-import 'package:kdbx/src/utils/guid_service.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as path;
 import 'package:quiver/check.dart';
@@ -169,12 +169,8 @@ class KdbxEntry extends KdbxObject {
   })  : history = [],
         super.create(file.ctx, file, 'Entry', parent) {
     icon.set(KdbxIcon.Key);
-    _browserSettings = BrowserEntrySettings(
-      matcherConfigs: [
-        EntryMatcherConfig.forDefaultUrlMatchBehaviour(
-            file.body.meta.browserSettings.defaultMatchAccuracy)
-      ],
-    );
+    _browserSettings = BrowserEntrySettings.defaultFor(
+        file.body.meta.browserSettings.defaultMatchAccuracy);
   }
 
   KdbxEntry.read(KdbxReadWriteContext ctx, KdbxGroup? parent, XmlElement node,
@@ -359,11 +355,7 @@ class KdbxEntry extends KdbxObject {
             'KPRPC JSON string on an entry is not valid and the default configuration is used.');
       }
     }
-    return BrowserEntrySettings(
-      matcherConfigs: [
-        EntryMatcherConfig.forDefaultUrlMatchBehaviour(minimumMatchAccuracy)
-      ],
-    );
+    return BrowserEntrySettings.defaultFor(minimumMatchAccuracy);
   }
 
   set browserSettings(BrowserEntrySettings settings) {
@@ -377,6 +369,68 @@ class KdbxEntry extends KdbxObject {
     }
     _browserSettings = null;
   }
+
+  /// Stores [settings] like the [browserSettings] setter, but for automatic
+  /// data repairs (for example when an entry's stored configuration is known
+  /// to be broken), not for a user's edit.
+  ///
+  /// Unlike an edit, a repair:
+  /// * sets the entry's last modification time to its original value plus one
+  ///   second (or to now, if it has none). The repaired copy is then newer than
+  ///   the unrepaired one, so it wins KDBX merges in old clients and KeePass.
+  ///   The time is not "now" because every copy of a vault that the app reads
+  ///   gets repaired, at different moments: "now" would make the same repair
+  ///   produce different times, and a merge would see a change on every
+  ///   device. Original plus one second gives the same content and the same
+  ///   time wherever the repair runs. KDBX stores times to the second, so the
+  ///   original is truncated to whole seconds before adding the second;
+  /// * adds no history entry, because nobody changed the entry and the history
+  ///   should show only what the user did;
+  /// * leaves the file clean if it was clean before (the repair is not a change
+  ///   the user needs to save), and leaves it dirty if it was already dirty.
+  void repairBrowserSettings(BrowserEntrySettings settings) {
+    final v2Json = settings.toJson();
+    String? v1Json;
+    try {
+      v1Json = settings.convertToV1().toJson();
+    } catch (ex) {
+      _logger.severe(
+          'String KPRPC JSON failed to convert for a repair. Only the custom data is repaired.');
+    }
+    final entryWasDirty = isDirty;
+    final listedAsDirty = file?.dirtyObjects.contains(this) ?? false;
+    final originalModified = times.lastModificationTime.get();
+    final repairedModified = originalModified == null
+        ? clock.now().toUtc()
+        : DateTime.fromMillisecondsSinceEpoch(
+                originalModified.millisecondsSinceEpoch ~/ 1000 * 1000,
+                isUtc: true)
+            .add(const Duration(seconds: 1));
+    _repairingBrowserSettings = true;
+    try {
+      modify(() {
+        customData[_browserSettingsName] = v2Json;
+        if (v1Json != null) {
+          _strings[KdbxKey(_browserSettingsName)] =
+              ProtectedValue.fromString(v1Json);
+        }
+        times.lastModificationTime.set(repairedModified);
+      }, preserveModificationTime: true);
+    } finally {
+      _repairingBrowserSettings = false;
+    }
+    _browserSettings = null;
+    if (!entryWasDirty) {
+      clean();
+      if (!listedAsDirty) {
+        file?.cleanObject(this);
+      }
+    }
+  }
+
+  /// Set while [repairBrowserSettings] runs, so [onBeforeFirstModify] adds no
+  /// history entry.
+  bool _repairingBrowserSettings = false;
 
   final bool isHistoryEntry;
 
@@ -435,6 +489,9 @@ class KdbxEntry extends KdbxObject {
   @override
   void onBeforeFirstModify() {
     super.onBeforeFirstModify();
+    if (_repairingBrowserSettings) {
+      return;
+    }
     history.add(KdbxEntry.read(
       ctx,
       parent,

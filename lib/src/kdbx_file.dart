@@ -89,9 +89,19 @@ class KdbxFile {
       .cast<KdbxObject>()
       .followedBy(body.rootGroup.getAllEntries().values);
 
+  /// Takes [kdbxObject] out of [dirtyObjects] without saving anything. Only for
+  /// changes that must not make the file dirty, such as
+  /// `KdbxEntry.repairBrowserSettings`.
+  void cleanObject(KdbxObject kdbxObject) {
+    if (dirtyObjects.remove(kdbxObject)) {
+      _notifyDirtyObjectsChanged();
+    }
+  }
+
   void dirtyObject(KdbxObject kdbxObject) {
     dirtyObjects.add(kdbxObject);
-    _dirtiedDuringSave?.add(kdbxObject);    _notifyDirtyObjectsChanged();
+    _dirtiedDuringSave?.add(kdbxObject);
+    _notifyDirtyObjectsChanged();
   }
 
   void changePassword(String password) {

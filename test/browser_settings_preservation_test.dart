@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:kdbx/kdbx.dart';
 import 'package:kdbx/src/kee_vault_model/browser_entry_settings_v1.dart';
-import 'package:kdbx/src/utils/guid_service.dart';
 import 'package:test/test.dart';
 
 /// Every known member at every level, members a newer Kee or KeePassRPC might

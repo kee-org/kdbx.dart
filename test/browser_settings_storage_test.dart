@@ -133,8 +133,11 @@ void main() {
           'and is not rewritten', () async {
         final entry = await savedEntry(v2: corrupt);
 
-        expect(_urlAccuracy(entry), MatchAccuracy.Domain);
+        expect(_urlAccuracy(entry), isNull,
+            reason:
+                'the default has no url match method for Domain, as in KeePassRPC');
         expect(entry.browserSettings.includeUrls, isEmpty);
+        expect(entry.browserSettings.fields, hasLength(2));
         expect(entry.getCustomData('KPRPC JSON'), corrupt);
       });
 
@@ -167,7 +170,9 @@ void main() {
     test('corrupt v2 and corrupt v1 read as the default', () async {
       final entry = await savedEntry(v2: '{not json', v1: '[oops');
 
-      expect(_urlAccuracy(entry), MatchAccuracy.Domain);
+      expect(_urlAccuracy(entry), isNull,
+          reason:
+              'the default has no url match method for Domain, as in KeePassRPC');
       expect(entry.browserSettings.includeUrls, isEmpty);
     });
 
@@ -175,7 +180,9 @@ void main() {
         () async {
       final entry = await savedEntry(v1: '[oops');
 
-      expect(_urlAccuracy(entry), MatchAccuracy.Domain);
+      expect(_urlAccuracy(entry), isNull,
+          reason:
+              'the default has no url match method for Domain, as in KeePassRPC');
       expect(entry.getString(KdbxKey('KPRPC JSON'))?.getText(), '[oops');
     });
 

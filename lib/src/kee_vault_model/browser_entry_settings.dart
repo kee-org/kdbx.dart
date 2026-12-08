@@ -6,6 +6,7 @@ import 'package:kdbx/src/kee_vault_model/enums.dart';
 import 'package:kdbx/src/kee_vault_model/extra_members.dart';
 import 'package:kdbx/src/kee_vault_model/field.dart';
 import 'package:kdbx/src/kee_vault_model/unparsable_regexp.dart';
+import 'package:kdbx/src/utils/guid_service.dart';
 
 const _knownMembers = {
   'version',
@@ -37,12 +38,23 @@ class BrowserEntrySettings {
         fields = fields ?? [],
         extraMembers = Map.unmodifiable(extraMembers ?? const {});
 
+  /// The configuration an entry has when it has no `KPRPC JSON` at all. This is
+  /// what KeePassRPC uses (`new EntryConfigv1(defaultMethod).ConvertToV2(...)`):
+  /// a username field and a password field, both found by the default
+  /// heuristics, and `password` as the authentication method. Without the
+  /// fields the Kee browser addon cannot fill the entry.
+  factory BrowserEntrySettings.defaultFor(
+    MatchAccuracy minimumMatchAccuracy, {
+    IGuidService? guidService,
+  }) {
+    return BrowserEntrySettingsV1(minimumMatchAccuracy: minimumMatchAccuracy)
+        .convertToV2(guidService ?? GuidService());
+  }
+
   factory BrowserEntrySettings.fromMap(Map<String, dynamic>? map,
       {required MatchAccuracy minimumMatchAccuracy}) {
     if (map == null) {
-      return BrowserEntrySettings(matcherConfigs: [
-        EntryMatcherConfig.forDefaultUrlMatchBehaviour(minimumMatchAccuracy)
-      ]);
+      return BrowserEntrySettings.defaultFor(minimumMatchAccuracy);
     }
 
     final behaviour = BrowserAutoFillBehaviour.values
