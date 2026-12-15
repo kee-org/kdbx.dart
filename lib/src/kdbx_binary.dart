@@ -29,8 +29,10 @@ class KdbxBinary {
 
   int get valueHashCode => _valueHashCode ??= hashObjects(value);
 
+  /// Whether [other] holds the same bytes. The hash only rules out most
+  /// differences quickly: different values can have the same hash.
   bool valueEqual(KdbxBinary other) =>
-      valueHashCode == other.valueHashCode && ByteUtils.eq(value, value);
+      valueHashCode == other.valueHashCode && ByteUtils.eq(value, other.value);
 
   InnerHeaderField writeToInnerHeader() {
     final writer = WriterHelper();
