@@ -260,6 +260,78 @@ void main() {
       expect(fileSaved.ctx.binariesIterable.first.value, bin0.value);
     });
   }, tags: ['kdbx4']);
+
+  group('different attachments with the same hash', () {
+    KdbxBinary binary(Uint8List bytes) =>
+        KdbxBinary(isInline: false, isProtected: false, value: bytes);
+
+    // Two different values with the same valueHashCode. They are searched for
+    // rather than written down because the hash is built from int.hashCode,
+    // which differs between platforms and SDK versions. The hash has 29 bits,
+    // so a collision is expected within about 25,000 values.
+    late final Uint8List first;
+    late final Uint8List second;
+    setUpAll(() {
+      final seen = <int, Uint8List>{};
+      for (var i = 0; i < 1 << 24; i++) {
+        final bytes = Uint8List(4)..buffer.asByteData().setUint32(0, i);
+        final earlier =
+            seen.putIfAbsent(binary(bytes).valueHashCode, () => bytes);
+        if (!identical(earlier, bytes)) {
+          first = earlier;
+          second = bytes;
+          return;
+        }
+      }
+      fail('No two values with the same hash were found');
+    });
+
+    KdbxEntry addEntry(KdbxFile file, String label, Uint8List bytes) {
+      final entry = KdbxEntry.create(file, file.body.rootGroup)..label = label;
+      file.body.rootGroup.addEntry(entry);
+      entry.createBinary(isProtected: false, name: '$label.txt', bytes: bytes);
+      return entry;
+    }
+
+    KdbxEntry entryLabelled(KdbxFile file, String label) =>
+        file.body.rootGroup.entries.values.firstWhere((e) => e.label == label);
+
+    test('collide, so the tests below test what they are meant to', () {
+      expect(first, isNot(second));
+      expect(binary(first).valueHashCode, binary(second).valueHashCode);
+    });
+
+    test('are not equal', () {
+      expect(binary(first).valueEqual(binary(second)), isFalse);
+      expect(binary(second).valueEqual(binary(first)), isFalse);
+      expect(
+          binary(first).valueEqual(binary(Uint8List.fromList(first))), isTrue);
+    });
+
+    test('each keep their own content through a merge', () async {
+      final file = TestUtil.createEmptyFileV3();
+      addEntry(file, 'first', first);
+      final other = await TestUtil.saveAndRead(file);
+      addEntry(other, 'second', second);
+      file.merge(other);
+      expectBinary(entryLabelled(file, 'first'), 'first.txt', first);
+      expectBinary(entryLabelled(file, 'second'), 'second.txt', second);
+      final saved = await TestUtil.saveAndRead(file);
+      expectBinary(entryLabelled(saved, 'first'), 'first.txt', first);
+      expectBinary(entryLabelled(saved, 'second'), 'second.txt', second);
+    });
+
+    test('each keep their own content through an import', () async {
+      final file = TestUtil.createEmptyFileV3();
+      addEntry(file, 'first', first);
+      final other = TestUtil.createEmptyFileV3();
+      addEntry(other, 'second', second);
+      final imported = file.import(other);
+      expectBinary(imported.entries.values.single, 'second.txt', second);
+      final saved = await TestUtil.saveAndRead(file);
+      expectBinary(entryLabelled(saved, 'first'), 'first.txt', first);
+    });
+  });
 }
 
 class IsUtf8String extends CustomMatcher {
