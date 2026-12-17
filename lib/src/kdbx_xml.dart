@@ -237,6 +237,18 @@ class Base64Node extends KdbxSubTextNode<ByteBuffer> {
 class UuidNode extends KdbxSubTextNode<KdbxUuid> {
   UuidNode(super.node, super.name);
 
+  /// Null if the element is missing or has no value. Setting a UUID to null
+  /// leaves an empty element behind, and other applications may write one.
+  @override
+  KdbxUuid? get() {
+    final value = super.get();
+    return value == null || value.uuid.isEmpty ? null : value;
+  }
+
+  /// For the UUID that identifies an object, which must have an element. An
+  /// empty one is returned as it is.
+  KdbxUuid getRequired() => super.get()!;
+
   @override
   KdbxUuid decode(String value) => KdbxUuid(value);
 

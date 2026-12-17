@@ -1,5 +1,12 @@
 ## preparing 1.0.0
 
+- Merging no longer loses a custom icon that was deleted as unused in one copy
+  of the file and is in use in the other, which left entries and groups with a
+  `CustomIconUUID` that pointed at nothing. An icon that is already missing is
+  restored by merging with a copy that still has it.
+- A UUID element with no value, such as the `CustomIconUUID` left behind when a
+  custom icon is cleared, is read as null instead of `KdbxUuid('')`. The UUIDs
+  of objects and deleted objects are unchanged.
 - Faster saving and opening of large files, with the same XML written and the
   same tree read as before (`test/xml_output_test.dart` compares the XML of
   every fixture with golden copies; `test/xml_parser_test.dart` compares the

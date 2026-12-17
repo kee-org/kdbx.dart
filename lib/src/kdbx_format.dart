@@ -233,8 +233,7 @@ class KdbxBody extends KdbxNode {
     return mergeContext;
   }
 
-  (MergeContext, Map<KdbxUuid, KdbxDeletedObject>) _startMerge(
-      KdbxBody other) {
+  (MergeContext, Map<KdbxUuid, KdbxDeletedObject>) _startMerge(KdbxBody other) {
     // sync deleted objects.
     final deleted =
         Map.fromEntries(ctx._deletedObjects.map((e) => MapEntry(e.uuid, e)));
@@ -286,6 +285,7 @@ class KdbxBody extends KdbxNode {
       mergeContext.trackChange(object, debug: 'deleted');
     }
 
+    _restoreUsedCustomIcons(other.meta, mergeContext);
     cleanup();
 
     // Built only when logged: describing every change of a large merge takes a while
@@ -299,6 +299,32 @@ class KdbxBody extends KdbxNode {
       //throw Exception('WTF merge failure');
       // TODO figure out what went wrong.
     }
+  }
+
+  /// Copies from [otherMeta] the custom icons that are used here but missing.
+  ///
+  /// [KdbxMeta.merge] leaves out an icon that has been deleted, but whether it
+  /// is still needed is only known once the objects have been merged: an icon
+  /// that was unused in one copy of the file can be in use in another.
+  void _restoreUsedCustomIcons(KdbxMeta otherMeta, MergeContext mergeContext) {
+    void restoreFor(KdbxObject object) {
+      final uuid = object.customIconUuid.get();
+      if (uuid == null || meta.customIcons.containsKey(uuid)) {
+        return;
+      }
+      final icon = otherMeta.customIcons[uuid];
+      if (icon == null) {
+        return;
+      }
+      meta.addCustomIcon(icon);
+      mergeContext.trackChange(meta, debug: 'restored custom icon $uuid');
+    }
+
+    for (final entry in rootGroup.getAllEntries().values) {
+      restoreFor(entry);
+      entry.history.forEach(restoreFor);
+    }
+    rootGroup.getAllGroups().values.forEach(restoreFor);
   }
 
   KdbxGroup import(KdbxBody other, {String? groupName}) {
@@ -506,8 +532,7 @@ class KdbxBody extends KdbxNode {
     return _document(rootGroupNode);
   }
 
-  void _protectValue(
-      xml.XmlElement el, ProtectedSaltGenerator saltGenerator) {
+  void _protectValue(xml.XmlElement el, ProtectedSaltGenerator saltGenerator) {
     final pv = KdbxFile.protectedValues[el];
     if (pv != null) {
       final newValue = saltGenerator.encryptToBase64(pv.getText());
@@ -994,8 +1019,13 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
         KdbxHeader.readInnerHeaderFields(contentReader, header.version);
     header.innerHeader.updateFrom(innerHeader);
     final context = KdbxReadWriteContext(header: header);
-    return KdbxFile(context, this, credentials, header,
-        await _loadXmlBytes(context, header, contentReader.readRemaining(), progress));
+    return KdbxFile(
+        context,
+        this,
+        credentials,
+        header,
+        await _loadXmlBytes(
+            context, header, contentReader.readRemaining(), progress));
   }
 
   Uint8List hmacBlockTransformerEncrypt(Uint8List hmacKey, Uint8List data) {
@@ -1182,7 +1212,8 @@ https://github.com/renggli/dart-xml/blob/main/example/xml_flatten.dart
       if (part.name.qualified == KdbxXml.NODE_VALUE) {
         addIfProtected(part);
       }
-      XmlUtils.forEachDescendantElement(part, KdbxXml.NODE_VALUE, addIfProtected);
+      XmlUtils.forEachDescendantElement(
+          part, KdbxXml.NODE_VALUE, addIfProtected);
       if (protectedStage.due) {
         await protectedStage.pause(i + 1, parts.length * 2);
       }

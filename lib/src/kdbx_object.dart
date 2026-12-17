@@ -221,7 +221,7 @@ abstract class KdbxObject extends KdbxNode {
 
   final KdbxTimes times;
 
-  KdbxUuid get uuid => _uuid.get()!;
+  KdbxUuid get uuid => _uuid.getRequired();
 
   UuidNode get _uuid => UuidNode(this, KdbxXml.NODE_UUID);
 
