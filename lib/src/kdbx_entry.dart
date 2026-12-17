@@ -77,14 +77,22 @@ class KdbxKey {
 }
 
 extension KdbxEntryInternal on KdbxEntry {
+  /// A copy of this entry in [otherGroup]'s file. It keeps this entry's UUID,
+  /// unless [withNewUuid] gives it a random one or [asUuid] a specific one. A
+  /// history item must have the UUID of the entry it belongs to, so a copy made
+  /// for an entry's history passes that entry's UUID as [asUuid]. (The UUID is
+  /// set here, before the times are copied, because setting it later would
+  /// change the copy's modification time.)
   KdbxEntry cloneInto(KdbxGroup otherGroup,
-          {bool toHistoryEntry = false, bool withNewUuid = false}) =>
+          {bool toHistoryEntry = false,
+          bool withNewUuid = false,
+          KdbxUuid? asUuid}) =>
       KdbxEntry.create(
         otherGroup.file!,
         otherGroup,
         isHistoryEntry: toHistoryEntry,
       )
-        ..forceSetUuid(withNewUuid ? KdbxUuid.random() : uuid)
+        ..forceSetUuid(asUuid ?? (withNewUuid ? KdbxUuid.random() : uuid))
         ..let(toHistoryEntry ? (x) => null : otherGroup.addEntry)
         .._overwriteFrom(
           OverwriteContext.noop,
@@ -139,8 +147,11 @@ extension KdbxEntryInternal on KdbxEntry {
     customData.overwriteFrom(other.customData);
     times.overwriteFrom(other.times);
     if (includeHistory) {
+      // This entry's UUID, not the history item's: an import gives the copy
+      // a new UUID, and its history must follow it.
       for (final historyEntry in other.history) {
-        history.add(historyEntry.cloneInto(parent, toHistoryEntry: true));
+        history.add(
+            historyEntry.cloneInto(parent, toHistoryEntry: true, asUuid: uuid));
       }
     }
   }
@@ -557,8 +568,24 @@ class KdbxEntry extends KdbxObject {
     if (!isHistoryEntry) {
       el.children.add(
         XmlElement(XmlName(KdbxXml.NODE_HISTORY))
-          ..children.addAll(history.map((e) => e.toXml())),
+          ..children.addAll(history.map(_historyItemXml)),
       );
+    }
+    return el;
+  }
+
+  /// The XML of [historyEntry], with this entry's UUID. A history item must
+  /// have the UUID of its entry: KeePass and Kee Vault 1 (kdbxweb) give the
+  /// entry the history item's UUID when it is restored. Older versions of this
+  /// library and of Kee Vault gave imported entries a new UUID but left their
+  /// history with the old one (or gave each history item a random one), so
+  /// files written then are corrected whenever they are next saved.
+  XmlElement _historyItemXml(KdbxEntry historyEntry) {
+    final el = historyEntry.toXml();
+    if (historyEntry.uuid != uuid) {
+      el.findElements(KdbxXml.NODE_UUID).first
+        ..children.clear()
+        ..children.add(XmlText(uuid.uuid));
     }
     return el;
   }
@@ -796,7 +823,8 @@ class KdbxEntry extends KdbxObject {
     for (final historyEntry in otherHistory) {
       final key = historyEntry.times.lastModificationTime.get();
       if (!dict.containsKey(key)) {
-        dict[key] = historyEntry.cloneInto(parent, toHistoryEntry: true);
+        dict[key] =
+            historyEntry.cloneInto(parent, toHistoryEntry: true, asUuid: uuid);
         mergeContext.trackChange(
           this,
           debug: 'merge in history '

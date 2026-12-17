@@ -15,7 +15,9 @@ import 'internal/test_utils.dart';
 ///
 /// test/test_files/xml_golden_source.kdbx (password asdf) has what the other fixtures lack: groups nested several levels
 /// deep, entry history, protected and plain extra fields, custom data and an attachment. It was made by
-/// `MAKE_GOLDEN_SOURCE=1 dart test test/xml_output_test.dart` ([makeGoldenSource]).
+/// `MAKE_GOLDEN_SOURCE=1 dart test test/xml_output_test.dart` ([makeGoldenSource]). Its history items have UUIDs of
+/// their own, not their entry's, as files written by older versions after an import do; the golden XML has them
+/// written with their entry's UUID, as saving now corrects them.
 void main() {
   TestUtil.setupLogging();
   final update = Platform.environment['UPDATE_GOLDENS'] == '1';
@@ -114,6 +116,7 @@ Future<void> makeGoldenSource() async {
         entry.createBinary(isProtected: false, name: 'a.bin', bytes: Uint8List.fromList(List.generate(300, (b) => b % 256)));
       }
       for (var h = 0; h < 2; h++) {
+        // A random UUID, not the entry's (see the comment on main)
         final old = KdbxEntry.create(file, group, isHistoryEntry: true)
           ..setString(KdbxKeyCommon.TITLE, PlainValue('Old $depth.$i.$h'))
           ..setString(KdbxKeyCommon.PASSWORD, ProtectedValue.fromString('old secret $h'));

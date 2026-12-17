@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:clock/clock.dart';
 import 'package:kdbx/kdbx.dart';
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
 
 import 'internal/test_utils.dart';
 import 'kdbx_binaries_test.dart';
@@ -101,6 +102,9 @@ void main() {
         expect(importedEntry.getString(KdbxKeyCommon.USER_NAME)?.getText(),
             'test3');
         expect(importedEntry.uuid, isNot(equals(sourceEntry.uuid)));
+        expect(importedEntry.history, isNotEmpty);
+        expect(importedEntry.history.map((h) => h.uuid),
+            everyElement(importedEntry.uuid));
       }),
     );
 
@@ -138,6 +142,104 @@ void main() {
         expect(file.ctx.binariesIterable.first.value,
             Uint8List.fromList([1, 2, 3]));
         expectBinary(importedEntry, 'testBin1', hasLength(3));
+      }),
+    );
+  });
+
+  /// History items must have their entry's UUID: KeePass and Kee Vault 1 give
+  /// the entry the UUID of a history item that is restored.
+  group('History item UUIDs', () {
+    List<String> historyUuidsInXml(KdbxEntry entry) => entry
+        .toXml()
+        .findElements('History')
+        .single
+        .findElements('Entry')
+        .map((e) => e.findElements('UUID').single.innerText)
+        .toList();
+
+    /// [entry] as earlier versions saved it after an import: each history
+    /// item with a UUID other than the entry's.
+    KdbxEntry withStaleHistoryUuids(KdbxEntry entry) {
+      final el = entry.toXml();
+      for (final item
+          in el.findElements('History').single.findElements('Entry')) {
+        item.findElements('UUID').single.innerText = KdbxUuid.random().uuid;
+      }
+      return KdbxEntry.read(entry.ctx, entry.parent, el);
+    }
+
+    test(
+      'an import gives the history of an entry its new UUID and keeps its content and times',
+      () async => await withClock(fakeClock, () async {
+        final file = await TestUtil.createSimpleFile(proceedSeconds);
+        final file2 = await TestUtil.createFileWithHistory(proceedSeconds);
+        final source = file2.body.rootGroup.entries.values.single;
+        final group = file.import(file2, groupName: 'Imported');
+        final entry = (await TestUtil.saveAndRead(file))
+            .body
+            .rootGroup
+            .getAllEntries()
+            .values
+            .singleWhere((e) => e.parent.name.get() == 'Imported');
+        expect(group.entries, hasLength(1));
+        expect(entry.uuid, isNot(source.uuid));
+        expect(entry.history.map((h) => h.uuid), everyElement(entry.uuid));
+        expect(
+            entry.history
+                .map((h) => h.getString(KdbxKeyCommon.USER_NAME)?.getText()),
+            source.history
+                .map((h) => h.getString(KdbxKeyCommon.USER_NAME)?.getText()));
+        expect(entry.history.map((h) => h.times.lastModificationTime.get()),
+            source.history.map((h) => h.times.lastModificationTime.get()));
+      }),
+    );
+
+    test(
+      'importInSlices gives the history of an entry its new UUID',
+      () async => await withClock(fakeClock, () async {
+        final file = await TestUtil.createSimpleFile(proceedSeconds);
+        final file2 = await TestUtil.createFileWithHistory(proceedSeconds);
+        final group = await file.importInSlices(file2, groupName: 'Imported');
+        final entry = group.entries.values.single;
+        expect(entry.history, isNotEmpty);
+        expect(entry.history.map((h) => h.uuid), everyElement(entry.uuid));
+      }),
+    );
+
+    test(
+      'a history item saved with another UUID is written with its entry\'s UUID, unchanged otherwise',
+      () async => await withClock(fakeClock, () async {
+        final file = await TestUtil.createFileWithHistory(proceedSeconds);
+        final good = file.body.rootGroup.entries.values.single;
+        final stale = withStaleHistoryUuids(good);
+        expect(stale.history, hasLength(2));
+        expect(
+            stale.history.map((h) => h.uuid), everyElement(isNot(good.uuid)));
+        expect(stale.isDirty, isFalse);
+
+        expect(historyUuidsInXml(stale), everyElement(good.uuid.uuid));
+        // Nothing else differs from the entry as it was before
+        expect(stale.toXml().toXmlString(), good.toXml().toXmlString());
+      }),
+    );
+
+    test(
+      'history merged in from a copy with other UUIDs gets the entry\'s UUID',
+      () async => await withClock(fakeClock, () async {
+        final file = await TestUtil.createFileWithHistory(proceedSeconds);
+        final entry = file.body.rootGroup.entries.values.single;
+        final stale = withStaleHistoryUuids(entry);
+        final older = entry.history.removeAt(0);
+        expect(entry.history, hasLength(1));
+
+        entry.mergeEntryHistory(
+            MergeContext(objectIndex: {}, deletedObjects: {}),
+            entry.history,
+            stale.history);
+        expect(entry.history, hasLength(2));
+        expect(entry.history.map((h) => h.uuid), everyElement(entry.uuid));
+        expect(entry.history.first.times.lastModificationTime.get(),
+            older.times.lastModificationTime.get());
       }),
     );
   });
